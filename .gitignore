@@ -42,3 +42,6 @@ wheels/
 # OS
 .DS_Store
 Thumbs.db
+
+# Ambientes virtuais antigos
+.venv*/
