@@ -11,19 +11,15 @@ def _normalize_database_url(url: str) -> str:
     return url
 
 database_url = _normalize_database_url(settings.DATABASE_URL)
-is_sqlite = database_url.startswith("sqlite")
+if not database_url.startswith("postgresql"):
+    raise RuntimeError("DATABASE_URL precisa ser PostgreSQL (postgresql://...).")
 uses_pgbouncer_pooler = "-pooler" in database_url
 
 connect_args = {}
-if not is_sqlite and "sslmode=" not in database_url:
+if "sslmode=" not in database_url:
     connect_args["sslmode"] = "require"
 
-if is_sqlite:
-    engine = create_engine(
-        database_url,
-        connect_args={"check_same_thread": False},
-    )
-elif uses_pgbouncer_pooler:
+if uses_pgbouncer_pooler:
     # Neon pooled URL (PgBouncer) — NullPool evita pool duplo e conexões presas
     engine = create_engine(
         database_url,

@@ -6,9 +6,6 @@ from sqlalchemy.exc import IntegrityError
 import app.models  # noqa: F401
 from app.api import api_router
 from app.core.config import settings
-from app.database import Base, engine
-
-Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
