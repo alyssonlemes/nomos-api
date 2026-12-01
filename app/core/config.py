@@ -1,4 +1,4 @@
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -43,8 +43,10 @@ class Settings(BaseSettings):
     # Frontend publicado (ex: https://nomos-web.onrender.com)
     FRONTEND_URL: Optional[str] = None
 
-    # CORS — JSON array ou lista separada por vírgula
-    BACKEND_CORS_ORIGINS: list[str] = [
+    # CORS — JSON array ou lista separada por vírgula.
+    # O Union com str impede o pydantic-settings de exigir JSON: se o valor
+    # não for JSON, ele chega como texto e o validator abaixo separa por vírgula.
+    BACKEND_CORS_ORIGINS: Union[list[str], str] = [
         "http://localhost:3000",
         "http://localhost:3001",
         "http://localhost:3002",
@@ -84,6 +86,8 @@ class Settings(BaseSettings):
             return [str(origin).strip().rstrip("/") for origin in value if str(origin).strip()]
         if isinstance(value, str):
             stripped = value.strip()
+            if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in "'\"":
+                stripped = stripped[1:-1].strip()
             if stripped.startswith("["):
                 import json
 
