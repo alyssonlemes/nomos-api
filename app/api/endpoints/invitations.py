@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import DataError
 
 from app.database import get_db
-from app.schemas.invitation import InvitationCreate, InvitationResponse, InvitationDetailResponse, InvitationListResponse
+from app.schemas.invitation import InvitationCreate, InvitationResponse, InvitationListResponse
 from app.services.invitation_service import InvitationService
 from app.services.user_service import UserService
 from app.services.organization_service import OrganizationService

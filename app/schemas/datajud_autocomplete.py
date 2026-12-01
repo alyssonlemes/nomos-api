@@ -8,7 +8,7 @@ Fluxo:
   4. Se usuário confirmar → frontend cria cliente via POST /clients e então POST /legal-actions
 """
 
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 

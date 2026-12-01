@@ -4,7 +4,6 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.schemas.user import UserCreate, UserUpdate, UserResponse, UserRoleUpdate, UserListResponse
-from app.schemas.organization import OrganizationCreate
 from app.services.user_service import UserService
 from app.services.organization_service import OrganizationService
 from app.services.plano_service import LimiteDoPlano, PlanoService

@@ -8,7 +8,6 @@ from datetime import date, datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
-from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
 
 from app.core.config import settings

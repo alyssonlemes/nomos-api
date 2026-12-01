@@ -26,9 +26,7 @@ import difflib
 import json
 import logging
 import re
-import urllib.error
-import urllib.request
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -52,7 +50,6 @@ from app.services.legal_action_service import LegalActionService
 from app.services.tpu_mapping import (
     classificar_area_juridica,
     extrair_movimentos_principais,
-    identificar_movimento_encerramento,
 )
 
 logger = logging.getLogger(__name__)
@@ -350,7 +347,7 @@ class DataJudAutoCompleteService:
             ProcessoParte.legal_action_id == legal_action.id
         ).delete()
 
-        all_partes = list(partes_encontradas) + []
+        list(partes_encontradas) + []
         confirmadas = partes_confirmadas_criadas or []
 
         # Partes encontradas → vinculadas a client_id

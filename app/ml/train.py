@@ -1,6 +1,5 @@
 from typing import Dict, Tuple
 
-import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
 
 from app.ml.dataset import load_jurimetria_dataset

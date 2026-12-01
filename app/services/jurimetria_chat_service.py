@@ -10,7 +10,7 @@ Interpreta prompts de texto livre do usuário e:
 
 import logging
 import re
-from typing import Optional, Tuple
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -327,7 +327,7 @@ class JurimetriaChatService:
                 numero_processo=numero_processo,
                 tribunal=tribunal,
             )
-        except Exception as exc:
+        except Exception:
             logger.exception(
                 "Erro inesperado em _fluxo_predicao | processo=%s | tribunal=%s",
                 numero_processo,

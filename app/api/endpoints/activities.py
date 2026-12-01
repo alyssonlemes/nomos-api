@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 from typing import Optional
 
-from app.api.deps import get_db, get_current_active_user, get_user_organization, exigir_permissao
+from app.api.deps import get_db, get_user_organization, exigir_permissao
 from app.schemas.activity import (
     ActivityCreate,
     ActivityUpdate,

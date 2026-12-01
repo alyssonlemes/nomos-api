@@ -1,10 +1,8 @@
 import logging
-import os
 import re
 from datetime import date, datetime
 from typing import Any, Dict, Optional, Tuple
 
-import pandas as pd
 
 from app.core.config import settings
 from app.schemas.jurimetria_prediction import JurimetriaPredictionResponse
