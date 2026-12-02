@@ -32,6 +32,8 @@ class OrganizationResponse(OrganizationBase):
     limite_processos: int = 50
     usuarios_em_uso: int = 0
     processos_em_uso: int = 0
+    limite_acompanhamentos: int = 50
+    acompanhamentos_em_uso: int = 0
     created_at: datetime
     updated_at: Optional[datetime] = None
 

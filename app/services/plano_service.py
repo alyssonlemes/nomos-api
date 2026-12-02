@@ -52,6 +52,13 @@ class PlanoService:
         return int(total or 0)
 
     @staticmethod
+    def acompanhamentos(db: Session, organization_id: int) -> int:
+        # Import local: monitoramento_service importa o domínio de planos.
+        from app.services.monitoramento_service import MonitoramentoService
+
+        return MonitoramentoService.em_uso(db, organization_id)
+
+    @staticmethod
     def montar_resposta(db: Session, organizacao: Organization) -> OrganizationResponse:
         plano = obter_plano(organizacao.plano)
         return OrganizationResponse(
@@ -68,6 +75,8 @@ class PlanoService:
             limite_processos=plano.processos,
             usuarios_em_uso=PlanoService.usuarios(db, organizacao.id),
             processos_em_uso=PlanoService.processos(db, organizacao.id),
+            limite_acompanhamentos=plano.processos,
+            acompanhamentos_em_uso=PlanoService.acompanhamentos(db, organizacao.id),
             created_at=organizacao.created_at,
             updated_at=organizacao.updated_at,
         )
