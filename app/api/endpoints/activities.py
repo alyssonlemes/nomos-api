@@ -20,7 +20,7 @@ from app.services.activity_service import ActivityService, ActivityColumnService
 
 router = APIRouter()
 
-@router.post("/", response_model=ActivityResponse, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=ActivityResponse, status_code=status.HTTP_201_CREATED)
 def create_activity(
     activity_in: ActivityCreate,
     db: Session = Depends(get_db),
@@ -69,7 +69,7 @@ def get_activities_kanban(
         for status, acts in kanban_dict.items()
     ]
 
-@router.get("/", response_model=ActivityListResponse)
+@router.get("", response_model=ActivityListResponse)
 def list_activities(
     status: Optional[str] = None,
     type: Optional[str] = None,
