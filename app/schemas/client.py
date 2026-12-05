@@ -41,6 +41,11 @@ class ClientUpdate(BaseModel):
     document: Optional[str] = None
     client_type: Optional[ClientType] = None
     status: Optional[ClientStatus] = None
+    address: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = Field(None, max_length=2)
+    zip_code: Optional[str] = None
+    company_name: Optional[str] = None
 
 class ClientResponse(ClientBase):
     """Schema de resposta para Client"""

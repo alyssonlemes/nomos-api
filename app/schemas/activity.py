@@ -101,6 +101,7 @@ class ActivityCreate(ActivityBase):
 class ActivityUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
+    type: Optional[str] = None
     responsible_id: Optional[int] = None
     priority: Optional[str] = None
     status: Optional[str] = None
@@ -110,6 +111,15 @@ class ActivityUpdate(BaseModel):
     location_or_link: Optional[str] = None
     estimated_hours: Optional[int] = None
     observations: Optional[str] = None
+    participant_ids: Optional[List[int]] = None
+
+    @field_validator('event_time', 'location_or_link', 'estimated_hours', mode='before')
+    @classmethod
+    def blank_to_none(cls, v):
+        """O formulário envia string vazia para campos não preenchidos."""
+        if v == "":
+            return None
+        return v
 
 class ActivityResponse(ActivityBase):
     id: int

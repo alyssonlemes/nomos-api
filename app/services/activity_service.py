@@ -152,94 +152,73 @@ class ActivityService:
             return None
 
         changes: list[tuple[str, Optional[str], Optional[str]]] = []
+        sent = activity_in.model_fields_set
 
-        if activity_in.title is not None and activity_in.title != activity.title:
-            changes.append(("title", str(activity.title), str(activity_in.title)))
-            activity.title = activity_in.title
+        def as_text(value) -> Optional[str]:
+            return None if value is None else str(value)
 
-        if (
-            activity_in.description is not None
-            and activity_in.description != activity.description
-        ):
-            changes.append(("description", activity.description, activity_in.description))
-            activity.description = activity_in.description
+        # Campos obrigatórios no modelo: só mudam quando vêm preenchidos.
+        required_fields = ("title", "type", "priority", "status", "start_date", "end_date")
+        # Campos opcionais: podem ser limpos enviando null (ou "" nos que aceitam).
+        nullable_fields = (
+            "description",
+            "event_time",
+            "location_or_link",
+            "estimated_hours",
+            "observations",
+        )
 
-        if activity_in.status is not None and activity_in.status != activity.status:
-            changes.append(("status", activity.status, activity_in.status))
-            activity.status = activity_in.status
+        for field in required_fields + nullable_fields:
+            if field not in sent:
+                continue
+            new_value = getattr(activity_in, field)
+            if new_value is None and field in required_fields:
+                continue
+            old_value = getattr(activity, field)
+            if new_value != old_value:
+                changes.append((field, as_text(old_value), as_text(new_value)))
+                setattr(activity, field, new_value)
 
-        if (
-            activity_in.priority is not None
-            and activity_in.priority != activity.priority
-        ):
-            changes.append(("priority", activity.priority, activity_in.priority))
-            activity.priority = activity_in.priority
-
-        if (
-            activity_in.responsible_id is not None
-            and activity_in.responsible_id != activity.responsible_id
-        ):
-            ActivityService._validate_users_belong_to_org(
-                db,
-                organization_id=organization_id,
-                responsible_id=activity_in.responsible_id,
-                participant_ids=[],
-            )
+        if "responsible_id" in sent and activity_in.responsible_id != activity.responsible_id:
+            if activity_in.responsible_id is not None:
+                ActivityService._validate_users_belong_to_org(
+                    db,
+                    organization_id=organization_id,
+                    responsible_id=activity_in.responsible_id,
+                    participant_ids=[],
+                )
             changes.append(
                 (
                     "responsible_id",
-                    str(activity.responsible_id),
-                    str(activity_in.responsible_id),
+                    as_text(activity.responsible_id),
+                    as_text(activity_in.responsible_id),
                 )
             )
             activity.responsible_id = activity_in.responsible_id
 
-        if (
-            activity_in.start_date is not None
-            and activity_in.start_date != activity.start_date
-        ):
-            changes.append(("start_date", str(activity.start_date), str(activity_in.start_date)))
-            activity.start_date = activity_in.start_date
-
-        if activity_in.end_date is not None and activity_in.end_date != activity.end_date:
-            changes.append(("end_date", str(activity.end_date), str(activity_in.end_date)))
-            activity.end_date = activity_in.end_date
-
-        if (
-            activity_in.event_time is not None
-            and activity_in.event_time != activity.event_time
-        ):
-            changes.append(("event_time", str(activity.event_time), str(activity_in.event_time)))
-            activity.event_time = activity_in.event_time
-
-        if (
-            activity_in.location_or_link is not None
-            and activity_in.location_or_link != activity.location_or_link
-        ):
-            changes.append(
-                ("location_or_link", activity.location_or_link, activity_in.location_or_link)
-            )
-            activity.location_or_link = activity_in.location_or_link
-
-        if (
-            activity_in.estimated_hours is not None
-            and activity_in.estimated_hours != activity.estimated_hours
-        ):
-            changes.append(
-                (
-                    "estimated_hours",
-                    str(activity.estimated_hours),
-                    str(activity_in.estimated_hours),
+        if activity_in.participant_ids is not None:
+            new_ids = list(dict.fromkeys(activity_in.participant_ids))
+            old_ids = sorted(user.id for user in activity.participants)
+            if sorted(new_ids) != old_ids:
+                ActivityService._validate_users_belong_to_org(
+                    db,
+                    organization_id=organization_id,
+                    responsible_id=None,
+                    participant_ids=new_ids,
                 )
-            )
-            activity.estimated_hours = activity_in.estimated_hours
-
-        if (
-            activity_in.observations is not None
-            and activity_in.observations != activity.observations
-        ):
-            changes.append(("observations", activity.observations, activity_in.observations))
-            activity.observations = activity_in.observations
+                db.query(ActivityParticipant).filter(
+                    ActivityParticipant.activity_id == activity.id
+                ).delete(synchronize_session=False)
+                for participant_id in new_ids:
+                    db.add(ActivityParticipant(activity_id=activity.id, user_id=participant_id))
+                db.expire(activity, ["participants"])
+                changes.append(
+                    (
+                        "participant_ids",
+                        ",".join(map(str, old_ids)) or None,
+                        ",".join(map(str, sorted(new_ids))) or None,
+                    )
+                )
 
         db.add(activity)
         db.commit()
