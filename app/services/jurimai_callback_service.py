@@ -1,7 +1,12 @@
 """Recebe o aviso da Juri+ e grava a movimentação nova no processo.
 
-O webhook documentado traz o evento monitoramento.novidade, sem o texto do andamento.
-Quando o texto não vem no aviso, buscamos só a lista de movimentações.
+O acompanhamento de processo manda dois eventos: monitoramento_iniciado, com o
+histórico, logo depois de criado, e movimentacao, a cada andamento novo. Os dois
+já trazem as movimentações no aviso. A consulta paga só entra quando o aviso
+avisa de andamento novo que não coube nele.
+
+O evento monitoramento.novidade é dos acompanhamentos de lista (CPF, CNPJ, nome,
+OAB) e traz só números. Para ele buscamos a lista de movimentações.
 """
 
 from __future__ import annotations
@@ -34,16 +39,25 @@ logger = logging.getLogger(__name__)
 
 _LIMITE_TEXTO = 280
 
+EVENTO_LISTA = "monitoramento.novidade"
+EVENTO_INICIADO = "monitoramento_iniciado"
+EVENTO_MOVIMENTACAO = "movimentacao"
+EVENTOS_TRATADOS = (EVENTO_LISTA, EVENTO_INICIADO, EVENTO_MOVIMENTACAO)
+
+_CAMPOS_COM_MOVIMENTACOES = ("movimentacoes_novas", "movimentacoes", "historico")
+_CARGA_HISTORICO = "historico"
+
 
 class JurimaiCallbackService:
     @staticmethod
     def processar(db: Session, payload: dict[str, Any], client: JurimaiClient | None = None) -> None:
         evento = payload.get("evento") or payload.get("event")
-        if evento != "monitoramento.novidade":
+        if evento not in EVENTOS_TRATADOS:
+            logger.info("Aviso da Juri+ ignorado: evento %s", evento)
             return
 
         chave = _chave(payload)
-        db.add(EscavadorCallback(uuid=chave, event="monitoramento.novidade"))
+        db.add(EscavadorCallback(uuid=chave, event=str(evento)[:64]))
         try:
             db.flush()
         except IntegrityError:
@@ -57,17 +71,18 @@ class JurimaiCallbackService:
             return
 
         try:
-            movimentos = _movimentos(payload, registros[0], client or JurimaiClient())
+            movimentos = _movimentos(evento, payload, registros[0], client or JurimaiClient())
         except JurimaiError:
             db.rollback()
             raise
 
+        historico = evento == EVENTO_INICIADO
         for registro in registros:
             registro.status = "ENCONTRADO"
-            verificado = _data_hora(payload.get("em"))
+            verificado = _data_hora(payload.get("em") or payload.get("ts"))
             if verificado:
                 registro.data_ultima_verificacao = verificado
-            _aplicar_lista(db, registro, movimentos)
+            _aplicar_lista(db, registro, movimentos, historico)
             db.add(registro)
 
         try:
@@ -87,6 +102,21 @@ def movimentos_no_aviso(payload: dict[str, Any]) -> list[dict[str, Any]] | None:
     return None
 
 
+def movimentacoes_do_processo(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Andamentos que vêm no próprio aviso de processo (movimentacao ou monitoramento_iniciado)."""
+    for campo in _CAMPOS_COM_MOVIMENTACOES:
+        itens = payload.get(campo)
+        if isinstance(itens, list):
+            return [item for item in itens if _eh_andamento(item)]
+    return []
+
+
+def faltou_no_aviso(payload: dict[str, Any], recebidas: list[dict[str, Any]]) -> bool:
+    """O aviso tem limite de tamanho. Se diz que há mais andamentos novos do que trouxe, falta buscar."""
+    novas = payload.get("qtd_novas")
+    return isinstance(novas, int) and not isinstance(novas, bool) and novas > len(recebidas)
+
+
 def codigo_movimentacao(movimentacao: dict[str, Any]) -> str:
     base = "|".join(
         str(movimentacao.get(campo) or "")
@@ -103,18 +133,27 @@ def _eh_andamento(item: object) -> bool:
 
 
 def _movimentos(
+    evento: str,
     payload: dict[str, Any],
     registro: ProcessoMonitoramento,
     client: JurimaiClient,
 ) -> list[dict[str, Any]]:
-    embutidos = movimentos_no_aviso(payload)
-    if embutidos is not None:
-        return embutidos
-    return client.listar_movimentacoes(registro.numero_cnj)
+    if evento == EVENTO_LISTA:
+        embutidos = movimentos_no_aviso(payload)
+        if embutidos is not None:
+            return embutidos
+        return client.listar_movimentacoes(registro.numero_cnj)
+
+    recebidas = movimentacoes_do_processo(payload)
+    if evento == EVENTO_MOVIMENTACAO and faltou_no_aviso(payload, recebidas):
+        return client.listar_movimentacoes(registro.numero_cnj)
+    return recebidas
 
 
 def _chave(payload: dict[str, Any]) -> str:
-    bruto = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+    # O reenvio chega com reenvio: true. É o mesmo aviso.
+    conteudo = {campo: valor for campo, valor in payload.items() if campo != "reenvio"}
+    bruto = json.dumps(conteudo, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(bruto.encode("utf-8")).hexdigest()[:80]
 
 
@@ -129,7 +168,7 @@ def _localizar(db: Session, payload: dict[str, Any]) -> list[ProcessoMonitoramen
         if por_id:
             return por_id
 
-    alvo = payload.get("alvo")
+    alvo = payload.get("processo") or payload.get("alvo")
     digitos = apenas_digitos(alvo) if isinstance(alvo, str) else ""
     if len(digitos) != 20:
         return []
@@ -143,27 +182,35 @@ def permanecer_a_tratar(movimentos: list[dict[str, Any]], primeira_carga: bool) 
     return list(movimentos)
 
 
-def _aplicar_lista(db: Session, registro: ProcessoMonitoramento, movimentos: list[dict[str, Any]]) -> None:
-    ja_tinha = (
-        db.query(ProcessoMovimento.id)
+def _aplicar_lista(
+    db: Session,
+    registro: ProcessoMonitoramento,
+    movimentos: list[dict[str, Any]],
+    historico: bool = False,
+) -> None:
+    anteriores = (
+        db.query(ProcessoMovimento)
         .filter(
             ProcessoMovimento.legal_action_id == registro.legal_action_id,
             ProcessoMovimento.codigo.like("juri-%"),
         )
-        .count()
+        .all()
     )
+    primeira_carga = historico or not anteriores
     novos: list[tuple[ProcessoMovimento, dict[str, Any]]] = []
     for movimentacao in movimentos:
-        salvo = _gravar(db, registro, movimentacao)
+        salvo = _gravar(db, registro, movimentacao, primeira_carga)
         if salvo is not None:
             novos.append((salvo, movimentacao))
     if not novos:
         return
 
-    em_aberto = permanecer_a_tratar([item for _, item in novos], ja_tinha == 0)
+    agora = datetime.now(timezone.utc)
+    em_aberto = permanecer_a_tratar([item for _, item in novos], primeira_carga)
+    if primeira_carga:
+        em_aberto = _um_so_do_historico(anteriores, em_aberto, agora)
     abertos = {id(item) for item in em_aberto}
     if len(abertos) < len(novos):
-        agora = datetime.now(timezone.utc)
         for salvo, item in novos:
             if id(item) not in abertos:
                 salvo.tratado_em = agora
@@ -171,7 +218,37 @@ def _aplicar_lista(db: Session, registro: ProcessoMonitoramento, movimentos: lis
         _avisar(db, registro, item)
 
 
-def _gravar(db: Session, registro: ProcessoMonitoramento, movimentacao: dict[str, Any]) -> Optional[ProcessoMovimento]:
+def _um_so_do_historico(
+    anteriores: list[ProcessoMovimento],
+    em_aberto: list[dict[str, Any]],
+    agora: datetime,
+) -> list[dict[str, Any]]:
+    """O histórico pode chegar em várias partes. Só o andamento mais recente dele fica a tratar."""
+    if not em_aberto:
+        return em_aberto
+    candidata = _data(em_aberto[0].get("data")) or date.min
+    pendentes = [mov for mov in anteriores if mov.tratado_em is None and _do_historico(mov)]
+    if any(mov.data_hora and mov.data_hora.date() >= candidata for mov in pendentes):
+        return []
+    for mov in pendentes:
+        mov.tratado_em = agora
+    return em_aberto
+
+
+def _do_historico(movimento: ProcessoMovimento) -> bool:
+    try:
+        complemento = json.loads(movimento.complemento_json or "{}")
+    except (TypeError, ValueError):
+        return False
+    return isinstance(complemento, dict) and complemento.get("carga") == _CARGA_HISTORICO
+
+
+def _gravar(
+    db: Session,
+    registro: ProcessoMonitoramento,
+    movimentacao: dict[str, Any],
+    historico: bool = False,
+) -> Optional[ProcessoMovimento]:
     acao = registro.legal_action
     codigo = codigo_movimentacao(movimentacao)
     ja_existe = (
@@ -193,15 +270,15 @@ def _gravar(db: Session, registro: ProcessoMonitoramento, movimentacao: dict[str
         texto_extra=str(movimentacao.get("nome") or ""),
         data_movimentacao=data_mov,
     )
+    complemento: dict[str, Any] = {"origem": "ANDAMENTO", "grau": movimentacao.get("grau")}
+    if historico:
+        complemento["carga"] = _CARGA_HISTORICO
     movimento = ProcessoMovimento(
         legal_action_id=acao.id,
         codigo=codigo,
         nome=conteudo[:4000],
         data_hora=datetime.combine(data_mov, datetime.min.time(), tzinfo=timezone.utc) if data_mov else None,
-        complemento_json=json.dumps(
-            {"origem": "ANDAMENTO", "grau": movimentacao.get("grau")},
-            ensure_ascii=False,
-        ),
+        complemento_json=json.dumps(complemento, ensure_ascii=False),
     )
     db.add(movimento)
     if calculado.status != STATUS_NENHUM:
