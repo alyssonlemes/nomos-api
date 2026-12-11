@@ -2,12 +2,13 @@ import json
 import time
 import urllib.error
 import urllib.request
-from datetime import date, datetime
+from datetime import date
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.services.datajud_datas import ler_data
 from app.models.jurimetria_dataset import JurimetriaDataset
 from app.schemas.jurimetria_batch import BatchFiltroRequest, BatchResponse, ProcessoBatchResult
 
@@ -88,8 +89,10 @@ class DataJudBatchService:
             }
         ]
 
+        # No DataJud a classe fica em "classe.codigo"; "classeProcessual" não
+        # existe no índice e o filtro nunca encontrava nada.
         if filtros.classe_processual:
-            filters.append({"term": {"classeProcessual": filtros.classe_processual}})
+            filters.append({"term": {"classe.codigo": filtros.classe_processual}})
 
         if filtros.assunto_codigo:
             filters.append({"term": {"assuntos.codigo": filtros.assunto_codigo}})
@@ -178,7 +181,9 @@ class DataJudBatchService:
             if not numero_processo or not data_ajuizamento:
                 continue
 
-            classe_processual = DataJudBatchService._extract_text_or_code(source.get("classeProcessual"))
+            classe_processual = DataJudBatchService._extract_text_or_code(
+                source.get("classe") or source.get("classeProcessual")
+            )
             assunto_codigo = DataJudBatchService._extract_assunto_codigo(source.get("assuntos") or source.get("assunto"))
 
             resultados.append(
@@ -225,19 +230,8 @@ class DataJudBatchService:
 
     @staticmethod
     def _parse_date(value: Optional[Any]) -> Optional[date]:
-        if not value:
-            return None
-        if isinstance(value, date) and not isinstance(value, datetime):
-            return value
-        if isinstance(value, datetime):
-            return value.date()
-        if isinstance(value, str):
-            try:
-                normalized = value.replace("Z", "+00:00")
-                return datetime.fromisoformat(normalized).date()
-            except ValueError:
-                return None
-        return None
+        """Aceita ISO e o formato compacto do DataJud (20141024113224)."""
+        return ler_data(value)
 
     @staticmethod
     def _extract_text_or_code(value: Any) -> Optional[str]:

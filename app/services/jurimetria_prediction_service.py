@@ -1,10 +1,11 @@
 import logging
 import re
-from datetime import date, datetime
+from datetime import date
 from typing import Any, Dict, Optional, Tuple
 
 
 from app.core.config import settings
+from app.services.datajud_datas import ler_data
 from app.schemas.jurimetria_prediction import JurimetriaPredictionResponse
 
 logger = logging.getLogger(__name__)
@@ -266,40 +267,8 @@ class JurimetriaPredictionService:
 
     @staticmethod
     def _parse_date(value: Optional[Any]) -> Optional[date]:
-        if not value:
-            return None
-        if isinstance(value, date) and not isinstance(value, datetime):
-            return value
-        if isinstance(value, datetime):
-            return value.date()
-        if isinstance(value, (int, float)):
-            value = str(int(value))
-        if isinstance(value, str):
-            value = value.strip()
-            if not value:
-                return None
-            try:
-                normalized = value.replace("Z", "+00:00")
-                return datetime.fromisoformat(normalized).date()
-            except ValueError:
-                pass
-            if value.isdigit():
-                if len(value) >= 14:
-                    try:
-                        return datetime.strptime(value[:14], "%Y%m%d%H%M%S").date()
-                    except ValueError:
-                        pass
-                if len(value) >= 8:
-                    try:
-                        return datetime.strptime(value[:8], "%Y%m%d").date()
-                    except ValueError:
-                        pass
-            for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"):
-                try:
-                    return datetime.strptime(value, fmt).date()
-                except ValueError:
-                    continue
-        return None
+        """Aceita ISO e o formato compacto do DataJud (20141024113224)."""
+        return ler_data(value)
 
     @staticmethod
     def _calc_tempo_decorrido(data_ajuizamento: date, data_fim: Optional[date] = None) -> Optional[int]:

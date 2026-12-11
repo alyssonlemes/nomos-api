@@ -4,13 +4,14 @@ import json
 import time
 import urllib.error
 import urllib.request
-from datetime import date, datetime
+from datetime import date
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.services.datajud_datas import ler_data
 from app.models.jurimetria_dataset import JurimetriaDataset
 from app.schemas.process_analysis import (
     AnaliseEstatisticasFiltro,
@@ -707,23 +708,5 @@ class ProcessAnalysisService:
 
     @staticmethod
     def _parse_date(value: Optional[Any]) -> Optional[date]:
-        """Parse flexível de datas vindas da API DataJud."""
-        if not value:
-            return None
-        if isinstance(value, date) and not isinstance(value, datetime):
-            return value
-        if isinstance(value, datetime):
-            return value.date()
-        if isinstance(value, str):
-            try:
-                normalized = value.replace("Z", "+00:00")
-                return datetime.fromisoformat(normalized).date()
-            except ValueError:
-                pass
-            # Tentar outros formatos comuns
-            for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y-%m-%dT%H:%M:%S"):
-                try:
-                    return datetime.strptime(value, fmt).date()
-                except ValueError:
-                    continue
-        return None
+        """Aceita ISO e o formato compacto do DataJud (20141024113224)."""
+        return ler_data(value)
