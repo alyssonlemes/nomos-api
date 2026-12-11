@@ -1,5 +1,5 @@
 from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import backref, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
@@ -32,4 +32,9 @@ class ProcessoMonitoramento(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
-    legal_action = relationship("LegalAction", backref="monitoramento")
+    # O banco apaga o acompanhamento junto com o processo (ON DELETE CASCADE).
+    # Sem passive_deletes o ORM tentava zerar legal_action_id e o DELETE do processo quebrava.
+    legal_action = relationship(
+        "LegalAction",
+        backref=backref("monitoramento", cascade="all, delete-orphan", passive_deletes=True),
+    )

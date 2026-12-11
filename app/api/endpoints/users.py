@@ -331,13 +331,20 @@ def delete_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Você só pode deletar seu próprio perfil"
         )
-    
-    user = UserService.delete(db, user_id=user_id, organization_id=current_user.organization_id or 0)
-    
-    if not user:
+
+    # A própria conta é apagada mesmo sem organização; o superusuário apaga de qualquer uma.
+    alvo = db.query(User).filter(User.id == user_id).first()
+    if not alvo:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Usuário não encontrado"
         )
-    
+
+    if OrganizationService.get_by_owner(db, owner_id=alvo.id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Esta conta é dona de um escritório e não pode ser excluída.",
+        )
+
+    UserService.delete(db, user_id=user_id, organization_id=alvo.organization_id)
     return None

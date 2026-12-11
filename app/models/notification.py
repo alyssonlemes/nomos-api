@@ -1,5 +1,5 @@
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import backref, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
@@ -18,6 +18,11 @@ class Notification(Base):
     read_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    user = relationship("User", backref="notifications")
+    # Exclusões ficam com o banco: notificação some com o usuário (CASCADE) e
+    # perde o vínculo com o processo excluído (SET NULL).
+    user = relationship(
+        "User",
+        backref=backref("notifications", cascade="all, delete-orphan", passive_deletes=True),
+    )
     organization = relationship("Organization", backref="notifications")
-    legal_action = relationship("LegalAction", backref="notifications")
+    legal_action = relationship("LegalAction", backref=backref("notifications", passive_deletes=True))

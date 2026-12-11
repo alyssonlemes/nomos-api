@@ -1,5 +1,5 @@
 from sqlalchemy import Column, Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import backref, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
@@ -30,4 +30,7 @@ class ProcessoPrazo(Base):
     status = Column(String(16), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    legal_action = relationship("LegalAction", backref="prazos")
+    legal_action = relationship(
+        "LegalAction",
+        backref=backref("prazos", cascade="all, delete-orphan", passive_deletes=True),
+    )
