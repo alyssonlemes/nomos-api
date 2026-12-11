@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.perfis import tem_permissao_usuario
@@ -12,6 +12,18 @@ from app.models.user import User
 from app.schemas.dashboard import DashboardStats
 
 JANELA_RECENTE_DIAS = 30
+
+
+def _processos_do_usuario(consulta, user_id: int | None):
+    """Mesma regra da lista de processos: quem criou ou quem está vinculado."""
+    if not user_id:
+        return consulta
+    return consulta.filter(
+        or_(
+            LegalAction.user_id == user_id,
+            LegalAction.assigned_users.any(User.id == user_id),
+        )
+    )
 
 
 def coletar_estatisticas(
@@ -38,9 +50,7 @@ def coletar_estatisticas(
     total_legal_actions = db.query(func.count(LegalAction.id)).filter(
         LegalAction.organization_id == organization_id
     )
-    if action_filter:
-        total_legal_actions = total_legal_actions.filter(LegalAction.user_id == action_filter)
-    total_legal_actions = total_legal_actions.scalar()
+    total_legal_actions = _processos_do_usuario(total_legal_actions, action_filter).scalar()
     
     total_users = db.query(func.count(User.id)).filter(
         User.organization_id == organization_id
@@ -51,8 +61,7 @@ def coletar_estatisticas(
         .join(LegalAction, LegalAction.legal_status_id == LegalActionStatus.id)
         .filter(LegalAction.organization_id == organization_id)
     )
-    if action_filter:
-        actions_by_status_query = actions_by_status_query.filter(LegalAction.user_id == action_filter)
+    actions_by_status_query = _processos_do_usuario(actions_by_status_query, action_filter)
     actions_by_status_query = actions_by_status_query.group_by(LegalActionStatus.id, LegalActionStatus.name).all()
     actions_by_status = {name: count for name, count in actions_by_status_query}
     
@@ -61,8 +70,7 @@ def coletar_estatisticas(
         .join(LegalAction, LegalAction.action_type_id == LegalActionType.id)
         .filter(LegalAction.organization_id == organization_id)
     )
-    if action_filter:
-        actions_by_type_query = actions_by_type_query.filter(LegalAction.user_id == action_filter)
+    actions_by_type_query = _processos_do_usuario(actions_by_type_query, action_filter)
     actions_by_type_query = actions_by_type_query.group_by(LegalActionType.id, LegalActionType.name).all()
     actions_by_type = {name: count for name, count in actions_by_type_query}
     
@@ -89,9 +97,7 @@ def coletar_estatisticas(
         LegalAction.organization_id == organization_id,
         LegalAction.created_at >= thirty_days_ago
     )
-    if action_filter:
-        recent_actions = recent_actions.filter(LegalAction.user_id == action_filter)
-    recent_actions = recent_actions.scalar()
+    recent_actions = _processos_do_usuario(recent_actions, action_filter).scalar()
     
     return DashboardStats(
         total_clients=total_clients or 0,

@@ -88,11 +88,12 @@ class ActivityService:
         organization_id: int,
         created_by_id: int,
     ) -> Activity:
+        participant_ids = list(dict.fromkeys(activity_in.participant_ids))
         ActivityService._validate_users_belong_to_org(
             db,
             organization_id=organization_id,
             responsible_id=activity_in.responsible_id,
-            participant_ids=list(activity_in.participant_ids),
+            participant_ids=participant_ids,
         )
         activity = Activity(
             organization_id=organization_id,
@@ -113,7 +114,7 @@ class ActivityService:
         db.add(activity)
         db.flush()
 
-        for participant_id in activity_in.participant_ids:
+        for participant_id in participant_ids:
             db.add(ActivityParticipant(activity_id=activity.id, user_id=participant_id))
 
         db.commit()
