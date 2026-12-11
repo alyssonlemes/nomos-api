@@ -2,6 +2,7 @@ import hmac
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -34,6 +35,9 @@ async def receber_callback(
 ):
     """
     A URL desta rota, com o token na query, é enviada à Juri+ ao ligar o acompanhamento.
+
+    A Juri+ espera 2xx em até 30 segundos. Qualquer outra resposta faz ela reenviar
+    o aviso a cada 20 minutos por até 72 horas; 503 pede exatamente isso.
     """
     if not _token_autorizado(token or request.headers.get("authorization")):
         raise HTTPException(
@@ -57,7 +61,12 @@ async def receber_callback(
 
     logger.info("Aviso de acompanhamento recebido")
     try:
-        JurimaiCallbackService.processar(db, payload)
+        # Banco e consulta à Juri+ são bloqueantes: fora do event loop para não travar a API.
+        await run_in_threadpool(JurimaiCallbackService.processar, db, payload)
     except JurimaiError as exc:
-        raise HTTPException(status_code=exc.status_code if exc.status_code < 500 else 502, detail=str(exc)) from exc
+        logger.warning("Aviso da Juri+ não gravado (%s): %s", exc.status_code, exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Aviso não gravado agora. Reenvie.",
+        ) from exc
     return {"ok": True}

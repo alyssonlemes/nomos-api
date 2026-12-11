@@ -7,6 +7,11 @@ avisa de andamento novo que não coube nele.
 
 O evento monitoramento.novidade é dos acompanhamentos de lista (CPF, CNPJ, nome,
 OAB) e traz só números. Para ele buscamos a lista de movimentações.
+
+A lista paga devolve o processo inteiro e não traz o id da Juri+. Por isso ela é
+comparada com o que já está gravado pela data e pelo texto: só entra o que falta.
+Processo em segredo de justiça chega sem conteúdo e a lista responde 404; nesse
+caso fica um aviso para conferir nos autos, sem consultar a lista.
 """
 
 from __future__ import annotations
@@ -14,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Any, Optional
 
@@ -47,6 +53,26 @@ EVENTOS_TRATADOS = (EVENTO_LISTA, EVENTO_INICIADO, EVENTO_MOVIMENTACAO)
 _CAMPOS_COM_MOVIMENTACOES = ("movimentacoes_novas", "movimentacoes", "historico")
 _CARGA_HISTORICO = "historico"
 
+TEXTO_SEGREDO = (
+    "Movimentação nova em processo sob segredo de justiça. "
+    "O conteúdo não vem no aviso; consulte os autos no tribunal."
+)
+
+
+@dataclass
+class Lote:
+    """Andamentos de um aviso.
+
+    lista_completa marca a lista paga, que traz o processo inteiro. so_novas marca o
+    aviso de movimentação, que por definição só traz novidade: mesmo sem nada gravado
+    antes (o aviso com o histórico pode não ter chegado), tudo nele fica a tratar.
+    """
+
+    itens: list[dict[str, Any]]
+    lista_completa: bool = False
+    novas: Optional[int] = None
+    so_novas: bool = False
+
 
 class JurimaiCallbackService:
     @staticmethod
@@ -71,25 +97,28 @@ class JurimaiCallbackService:
             return
 
         try:
-            movimentos = _movimentos(evento, payload, registros[0], client or JurimaiClient())
+            lote = _movimentos(evento, payload, registros[0], client or JurimaiClient())
         except JurimaiError:
             db.rollback()
             raise
 
         historico = evento == EVENTO_INICIADO
+        verificado = _data_hora(payload.get("em") or payload.get("ts"))
         for registro in registros:
             registro.status = "ENCONTRADO"
-            verificado = _data_hora(payload.get("em") or payload.get("ts"))
             if verificado:
                 registro.data_ultima_verificacao = verificado
-            _aplicar_lista(db, registro, movimentos, historico)
+            _aplicar_lista(db, registro, lote, historico)
             db.add(registro)
 
         try:
             db.commit()
-        except IntegrityError:
+        except IntegrityError as exc:
+            # Outro aviso do mesmo processo gravou ao mesmo tempo. Nada deste fica
+            # gravado, nem a marca de recebido: a Juri+ reenvia e o reenvio entra.
             db.rollback()
-            logger.info("Aviso concorrente da Juri+ ignorado")
+            logger.warning("Aviso da Juri+ colidiu com outro do mesmo processo; pedindo reenvio")
+            raise JurimaiError("Aviso concorrente do mesmo processo. Reenvie.", 503) from exc
 
 
 def movimentos_no_aviso(payload: dict[str, Any]) -> list[dict[str, Any]] | None:
@@ -118,12 +147,25 @@ def faltou_no_aviso(payload: dict[str, Any], recebidas: list[dict[str, Any]]) ->
 
 
 def codigo_movimentacao(movimentacao: dict[str, Any]) -> str:
-    base = "|".join(
-        str(movimentacao.get(campo) or "")
-        for campo in ("data", "nome", "descricao", "conteudo", "grau")
-    )
+    """Chave do andamento no processo. Com o id da Juri+, a chave é o id: dois andamentos
+    iguais no mesmo dia continuam sendo dois."""
+    identificador = _id_juri(movimentacao)
+    if identificador:
+        base = f"id|{identificador}"
+    else:
+        base = "|".join(
+            str(movimentacao.get(campo) or "")
+            for campo in ("data", "nome", "descricao", "conteudo", "grau")
+        )
     resumo = hashlib.sha256(base.encode("utf-8")).hexdigest()[:32]
     return f"juri-{resumo}"
+
+
+def _id_juri(movimentacao: dict[str, Any]) -> str:
+    valor = movimentacao.get("id")
+    if isinstance(valor, bool) or not isinstance(valor, (str, int)):
+        return ""
+    return str(valor).strip()
 
 
 def _eh_andamento(item: object) -> bool:
@@ -137,17 +179,52 @@ def _movimentos(
     payload: dict[str, Any],
     registro: ProcessoMonitoramento,
     client: JurimaiClient,
-) -> list[dict[str, Any]]:
+) -> Lote:
     if evento == EVENTO_LISTA:
         embutidos = movimentos_no_aviso(payload)
         if embutidos is not None:
-            return embutidos
-        return client.listar_movimentacoes(registro.numero_cnj)
+            return Lote(embutidos)
+        lista = _consultar_lista(client, registro.numero_cnj)
+        return Lote(lista or [], lista_completa=lista is not None)
 
     recebidas = movimentacoes_do_processo(payload)
-    if evento == EVENTO_MOVIMENTACAO and faltou_no_aviso(payload, recebidas):
-        return client.listar_movimentacoes(registro.numero_cnj)
-    return recebidas
+    if evento != EVENTO_MOVIMENTACAO:
+        return Lote(recebidas)
+    if em_segredo(payload) and not recebidas:
+        novas = payload.get("qtd_novas")
+        if isinstance(novas, int) and not isinstance(novas, bool) and novas <= 0:
+            return Lote([])
+        return Lote([_aviso_de_segredo(payload)], so_novas=True)
+    if faltou_no_aviso(payload, recebidas):
+        lista = _consultar_lista(client, registro.numero_cnj)
+        if lista is not None:
+            return Lote(lista, lista_completa=True, novas=payload["qtd_novas"])
+    return Lote(recebidas, so_novas=True)
+
+
+def em_segredo(payload: dict[str, Any]) -> bool:
+    return payload.get("segredo_de_justica") is True
+
+
+def _aviso_de_segredo(payload: dict[str, Any]) -> dict[str, Any]:
+    momento = str(payload.get("ts") or payload.get("em") or "")
+    dia = _data(momento) or datetime.now(timezone.utc).date()
+    return {
+        "id": f"segredo|{momento or _chave(payload)}",
+        "data": dia.isoformat(),
+        "nome": TEXTO_SEGREDO,
+    }
+
+
+def _consultar_lista(client: JurimaiClient, numero: str) -> Optional[list[dict[str, Any]]]:
+    """A consulta paga. 404 é processo que a Juri+ não devolve (segredo ou não encontrado)."""
+    try:
+        return client.listar_movimentacoes(numero)
+    except JurimaiError as exc:
+        if exc.status_code == 404:
+            logger.info("Lista de movimentações indisponível para o processo do aviso")
+            return None
+        raise
 
 
 def _chave(payload: dict[str, Any]) -> str:
@@ -162,15 +239,21 @@ def _localizar(db: Session, payload: dict[str, Any]) -> list[ProcessoMonitoramen
         selectinload(ProcessoMonitoramento.legal_action).selectinload(LegalAction.assigned_users)
     ).filter(ProcessoMonitoramento.ativo.is_(True))
 
-    monitoramento_id = payload.get("monitoramento_id")
-    if isinstance(monitoramento_id, int) or (isinstance(monitoramento_id, str) and monitoramento_id.isdigit()):
-        por_id = consulta.filter(ProcessoMonitoramento.escavador_id == int(monitoramento_id)).all()
-        if por_id:
-            return por_id
-
     alvo = payload.get("processo") or payload.get("alvo")
     digitos = apenas_digitos(alvo) if isinstance(alvo, str) else ""
     if len(digitos) != 20:
+        digitos = ""
+
+    monitoramento_id = payload.get("monitoramento_id")
+    if isinstance(monitoramento_id, int) or (isinstance(monitoramento_id, str) and monitoramento_id.isdigit()):
+        por_id = consulta.filter(ProcessoMonitoramento.escavador_id == int(monitoramento_id)).all()
+        # O id só vale se for do mesmo processo do aviso.
+        if digitos:
+            por_id = [registro for registro in por_id if registro.numero_digitos == digitos]
+        if por_id:
+            return por_id
+
+    if not digitos:
         return []
     return consulta.filter(ProcessoMonitoramento.numero_digitos == digitos).all()
 
@@ -185,9 +268,11 @@ def permanecer_a_tratar(movimentos: list[dict[str, Any]], primeira_carga: bool) 
 def _aplicar_lista(
     db: Session,
     registro: ProcessoMonitoramento,
-    movimentos: list[dict[str, Any]],
+    lote: Lote | list[dict[str, Any]],
     historico: bool = False,
 ) -> None:
+    if not isinstance(lote, Lote):
+        lote = Lote(list(lote))
     anteriores = (
         db.query(ProcessoMovimento)
         .filter(
@@ -196,12 +281,30 @@ def _aplicar_lista(
         )
         .all()
     )
-    primeira_carga = historico or not anteriores
+    # Sem nada gravado, só é histórico o que não diz quantas novidades traz.
+    primeira_carga = historico or (not anteriores and not lote.so_novas and lote.novas is None)
+    itens = so_as_novas(anteriores, lote.itens) if lote.lista_completa else lote.itens
+    gravados = {mov.codigo for mov in anteriores}
+    # Prazo cujo andamento foi apagado ainda segura a chave (o banco exige chave única).
+    ocupados = gravados | {
+        codigo
+        for (codigo,) in db.query(ProcessoPrazo.escavador_movimentacao_id)
+        .filter(ProcessoPrazo.legal_action_id == registro.legal_action_id)
+        .all()
+    }
+    ids_no_aviso: set[str] = set()
     novos: list[tuple[ProcessoMovimento, dict[str, Any]]] = []
-    for movimentacao in movimentos:
-        salvo = _gravar(db, registro, movimentacao, primeira_carga)
-        if salvo is not None:
-            novos.append((salvo, movimentacao))
+    for movimentacao in itens:
+        identificador = _id_juri(movimentacao)
+        if identificador and identificador in ids_no_aviso:
+            continue
+        codigo = _codigo_livre(movimentacao, gravados, ocupados, lote.lista_completa)
+        if codigo is None:
+            continue
+        if identificador:
+            ids_no_aviso.add(identificador)
+        ocupados.add(codigo)
+        novos.append((_gravar(db, registro, movimentacao, codigo, primeira_carga), movimentacao))
     if not novos:
         return
 
@@ -209,6 +312,9 @@ def _aplicar_lista(
     em_aberto = permanecer_a_tratar([item for _, item in novos], primeira_carga)
     if primeira_carga:
         em_aberto = _um_so_do_historico(anteriores, em_aberto, agora)
+    elif lote.novas is not None and len(em_aberto) > lote.novas:
+        # O que passa da quantidade de novas é histórico que não tinha chegado.
+        em_aberto = _mais_recentes(em_aberto, max(lote.novas, 0))
     abertos = {id(item) for item in em_aberto}
     if len(abertos) < len(novos):
         for salvo, item in novos:
@@ -216,6 +322,64 @@ def _aplicar_lista(
                 salvo.tratado_em = agora
     for item in em_aberto:
         _avisar(db, registro, item)
+
+
+def so_as_novas(anteriores: list[ProcessoMovimento], itens: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Tira da lista completa o que já está gravado, um por um, pela data e pelo texto.
+
+    O aviso traz o andamento sem descrição e a lista paga traz com descrição e grau,
+    então a chave não serve para comparar as duas origens.
+    """
+    livres = list(anteriores)
+    pendentes = list(itens)
+    for exato in (True, False):
+        sobra = []
+        for item in pendentes:
+            par = next((mov for mov in livres if _mesmo_andamento(mov, item, exato)), None)
+            if par is None:
+                sobra.append(item)
+            else:
+                livres.remove(par)
+        pendentes = sobra
+    return pendentes
+
+
+def _mesmo_andamento(movimento: ProcessoMovimento, item: dict[str, Any], exato: bool) -> bool:
+    if _dia(movimento.data_hora) != _data(item.get("data")):
+        return False
+    salvo = _normalizar(movimento.nome)
+    if exato:
+        return salvo == _normalizar(_conteudo(item)[:4000])
+    nome = _normalizar(str(item.get("nome") or ""))
+    return bool(nome) and (salvo == nome or salvo.startswith(f"{nome}. "))
+
+
+def _codigo_livre(
+    movimentacao: dict[str, Any],
+    gravados: set[str],
+    ocupados: set[str],
+    lista_completa: bool,
+) -> Optional[str]:
+    """Chave para gravar, ou None se o andamento já foi recebido.
+
+    Na lista completa a comparação com o gravado já foi feita, então chave repetida é
+    outro andamento igual e ganha sufixo. No aviso, chave já gravada é reentrega.
+    """
+    base = codigo_movimentacao(movimentacao)
+    if base in gravados and not lista_completa:
+        return None
+    codigo, sufixo = base, 2
+    while codigo in ocupados:
+        codigo = f"{base}-{sufixo}"
+        sufixo += 1
+    return codigo
+
+
+def _mais_recentes(movimentos: list[dict[str, Any]], quantidade: int) -> list[dict[str, Any]]:
+    def ordem(item: dict[str, Any]) -> date:
+        return _data(item.get("data")) or date.min
+
+    return sorted(movimentos, key=ordem, reverse=True)[:quantidade]
 
 
 def _um_so_do_historico(
@@ -228,7 +392,7 @@ def _um_so_do_historico(
         return em_aberto
     candidata = _data(em_aberto[0].get("data")) or date.min
     pendentes = [mov for mov in anteriores if mov.tratado_em is None and _do_historico(mov)]
-    if any(mov.data_hora and mov.data_hora.date() >= candidata for mov in pendentes):
+    if any(mov.data_hora and _dia(mov.data_hora) >= candidata for mov in pendentes):
         return []
     for mov in pendentes:
         mov.tratado_em = agora
@@ -247,21 +411,10 @@ def _gravar(
     db: Session,
     registro: ProcessoMonitoramento,
     movimentacao: dict[str, Any],
+    codigo: str,
     historico: bool = False,
-) -> Optional[ProcessoMovimento]:
+) -> ProcessoMovimento:
     acao = registro.legal_action
-    codigo = codigo_movimentacao(movimentacao)
-    ja_existe = (
-        db.query(ProcessoMovimento.id)
-        .filter(
-            ProcessoMovimento.legal_action_id == acao.id,
-            ProcessoMovimento.codigo == codigo,
-        )
-        .first()
-    )
-    if ja_existe:
-        return None
-
     conteudo = _conteudo(movimentacao)
     data_mov = _data(movimentacao.get("data"))
     calculado = decidir_prazo(
@@ -271,6 +424,8 @@ def _gravar(
         data_movimentacao=data_mov,
     )
     complemento: dict[str, Any] = {"origem": "ANDAMENTO", "grau": movimentacao.get("grau")}
+    if _id_juri(movimentacao):
+        complemento["id"] = _id_juri(movimentacao)
     if historico:
         complemento["carga"] = _CARGA_HISTORICO
     movimento = ProcessoMovimento(
@@ -370,6 +525,19 @@ def _notificar(db: Session, registro: ProcessoMonitoramento, titulo: str, mensag
                 message=mensagem[:1000],
             )
         )
+
+
+def _dia(valor: Optional[datetime]) -> Optional[date]:
+    """Dia do andamento. Gravamos meia-noite UTC; a sessão do banco pode estar em outro fuso."""
+    if valor is None:
+        return None
+    if valor.tzinfo is not None:
+        valor = valor.astimezone(timezone.utc)
+    return valor.date()
+
+
+def _normalizar(texto: object) -> str:
+    return " ".join(str(texto or "").split()).casefold()
 
 
 def _data(valor: object) -> Optional[date]:

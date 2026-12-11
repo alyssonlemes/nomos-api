@@ -287,7 +287,8 @@ def _consulta_publicacoes(db: Session, organization_id: int, user_id: Optional[i
 
 
 def _reaproveitar(api: JurimaiClient, numero: str, erro: JurimaiError) -> dict | None:
-    if erro.status_code not in (409, 422):
+    # A documentação não diz como a Juri+ recusa um alvo que já é acompanhado.
+    if erro.status_code not in (400, 409, 422):
         return None
     try:
         return monitoramento_existente(api.listar_monitoramentos(), numero)

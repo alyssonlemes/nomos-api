@@ -13,10 +13,12 @@ from app.models.processo_monitoramento import ProcessoMonitoramento
 from app.models.processo_movimento import ProcessoMovimento
 from app.models.user import User
 from app.services.jurimai_callback_service import (
+    TEXTO_SEGREDO,
     JurimaiCallbackService,
     faltou_no_aviso,
     movimentacoes_do_processo,
 )
+from app.services.jurimai_client import JurimaiError
 
 CNJ = "1016124-65.2023.8.26.0477"
 DIGITOS = "10161246520238260477"
@@ -25,6 +27,17 @@ DIGITOS = "10161246520238260477"
 class ClienteQueNaoPodeSerChamado:
     def listar_movimentacoes(self, numero):
         raise AssertionError("o aviso de processo já traz as movimentações")
+
+
+class ClienteSemLista:
+    """A Juri+ responde 404 para processo em segredo ou não encontrado."""
+
+    def __init__(self):
+        self.chamadas = 0
+
+    def listar_movimentacoes(self, numero):
+        self.chamadas += 1
+        raise JurimaiError("Processo não encontrado", 404)
 
 
 class ClienteComLista:
@@ -202,6 +215,95 @@ class AvisoDeProcessoTest(unittest.TestCase):
         complemento = json.loads(self._movimentos()[0].complemento_json)
         self.assertEqual(complemento["carga"], "historico")
         self.assertEqual(complemento["grau"], "G2")
+
+    def test_dois_andamentos_iguais_no_mesmo_dia_ficam_os_dois(self):
+        self._processar(
+            aviso_movimentacao(
+                [
+                    {"id": "m1", "data": "2026-12-11", "nome": "Intimação"},
+                    {"id": "m2", "data": "2026-12-11", "nome": "Intimação"},
+                ]
+            )
+        )
+
+        self.assertEqual(len(self._movimentos()), 2)
+        self.assertEqual(len(self._abertos()), 2)
+
+    def test_mesmo_id_repetido_no_aviso_grava_uma_vez(self):
+        self._processar(
+            aviso_movimentacao(
+                [
+                    {"id": "m1", "data": "2026-12-11", "nome": "Intimação"},
+                    {"id": "m1", "data": "2026-12-11", "nome": "Intimação"},
+                ]
+            )
+        )
+
+        self.assertEqual(len(self._movimentos()), 1)
+
+    def test_aviso_cortado_nao_reabre_o_historico(self):
+        self._processar(
+            aviso_iniciado(
+                [
+                    {"data": "2023-05-02", "nome": "Distribuição"},
+                    {"data": "2026-12-01", "nome": "Conclusos para despacho"},
+                ]
+            )
+        )
+        lista = [
+            {"data": "2023-05-02", "nome": "Distribuição", "descricao": "Distribuído por sorteio", "grau": "G1"},
+            {"data": "2026-12-01", "nome": "Conclusos para despacho", "descricao": None, "grau": "G1"},
+            {"data": "2026-12-11", "nome": "Juntada de petição", "descricao": None, "grau": "G1"},
+            {"data": "2026-12-11", "nome": "Despacho", "descricao": "Cite-se.", "grau": "G1"},
+        ]
+        aviso = aviso_movimentacao([{"id": "n1", "data": "2026-12-11", "nome": "Juntada de petição"}])
+        aviso["qtd_novas"] = 2
+        self._processar(aviso, ClienteComLista(lista))
+
+        self.assertEqual(len(self._movimentos()), 4)
+        self.assertEqual(
+            sorted(mov.nome for mov in self._abertos()),
+            ["Conclusos para despacho", "Despacho. Cite-se.", "Juntada de petição"],
+        )
+
+    def test_aviso_cortado_sem_historico_abre_so_as_novas(self):
+        lista = [
+            {"data": "2023-05-02", "nome": "Distribuição", "descricao": None, "grau": "G1"},
+            {"data": "2026-12-01", "nome": "Conclusos para despacho", "descricao": None, "grau": "G1"},
+            {"data": "2026-12-10", "nome": "Intimação", "descricao": None, "grau": "G1"},
+            {"data": "2026-12-11", "nome": "Juntada de petição", "descricao": None, "grau": "G1"},
+        ]
+        aviso = aviso_movimentacao([{"id": "n1", "data": "2026-12-11", "nome": "Juntada de petição"}])
+        aviso["qtd_novas"] = 2
+        self._processar(aviso, ClienteComLista(lista))
+
+        self.assertEqual(len(self._movimentos()), 4)
+        self.assertEqual([mov.nome for mov in self._abertos()], ["Intimação", "Juntada de petição"])
+
+    def test_aviso_cortado_sem_lista_grava_o_que_veio(self):
+        cliente = ClienteSemLista()
+        aviso = aviso_movimentacao([{"id": "n1", "data": "2026-12-11", "nome": "Intimação"}])
+        aviso["qtd_novas"] = 3
+        self._processar(aviso, cliente)
+
+        self.assertEqual(cliente.chamadas, 1)
+        self.assertEqual([mov.nome for mov in self._movimentos()], ["Intimação"])
+
+    def test_segredo_de_justica_vira_aviso_sem_consultar_a_lista(self):
+        aviso = aviso_movimentacao([], segredo_de_justica=True)
+        aviso["qtd_novas"] = 2
+        self._processar(aviso)
+        self._processar({**aviso, "reenvio": True})
+
+        self.assertEqual([mov.nome for mov in self._abertos()], [TEXTO_SEGREDO])
+        self.assertEqual(self.db.query(Notification).count(), 1)
+
+    def test_segredo_sem_novidade_nao_grava_nada(self):
+        aviso = aviso_movimentacao([], segredo_de_justica=True)
+        aviso["qtd_novas"] = 0
+        self._processar(aviso)
+
+        self.assertEqual(len(self._movimentos()), 0)
 
 
 class LeituraDoAvisoTest(unittest.TestCase):

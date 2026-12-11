@@ -18,6 +18,9 @@ from app.domain.prazo_processual import apenas_digitos
 logger = logging.getLogger(__name__)
 
 FREQUENCIA_DIARIA = "diaria"
+TEMPO_LIMITE = 30
+# A consulta da lista roda dentro do aviso, e a Juri+ espera a resposta por 30 segundos.
+TEMPO_LIMITE_LISTA = 20
 
 
 class JurimaiError(Exception):
@@ -59,13 +62,19 @@ class JurimaiClient:
     def listar_movimentacoes(self, numero: str) -> list[dict[str, Any]]:
         """GET /api/v1/processos/{cnj}/movimentacoes. Cobra quando a resposta é 2xx."""
         digitos = apenas_digitos(numero)
-        corpo = self._enviar("GET", f"/v1/processos/{digitos}/movimentacoes")
+        corpo = self._enviar("GET", f"/v1/processos/{digitos}/movimentacoes", timeout=TEMPO_LIMITE_LISTA)
         itens = corpo.get("movimentacoes")
         if isinstance(itens, list):
             return [item for item in itens if isinstance(item, dict)]
         return []
 
-    def _enviar(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _enviar(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        timeout: int = TEMPO_LIMITE,
+    ) -> dict[str, Any]:
         if not self._token:
             raise JurimaiError("JURIMAI_API_TOKEN não configurado.", 503)
 
@@ -80,7 +89,7 @@ class JurimaiClient:
 
         req = request.Request(f"{self._base}{path}", data=data, headers=headers, method=method)
         try:
-            with request.urlopen(req, timeout=30) as response:
+            with request.urlopen(req, timeout=timeout) as response:
                 raw = response.read().decode("utf-8")
                 if not raw or raw.strip() in ("", "[]"):
                     return {}
@@ -94,6 +103,12 @@ class JurimaiClient:
         except error.URLError as exc:
             logger.warning("Falha de rede ao chamar Juri+: %s", exc.reason)
             raise JurimaiError("Não foi possível falar com o serviço de acompanhamento.", 504) from exc
+        except (TimeoutError, OSError) as exc:
+            logger.warning("Juri+ não respondeu a tempo em %s %s", method, path)
+            raise JurimaiError("O serviço de acompanhamento não respondeu a tempo.", 504) from exc
+        except json.JSONDecodeError as exc:
+            logger.warning("Juri+ respondeu algo que não é JSON em %s %s", method, path)
+            raise JurimaiError("Resposta inválida do serviço de acompanhamento.", 502) from exc
 
 
 def url_de_callback() -> str:
