@@ -15,6 +15,13 @@ from app.services.notification_service import NotificationService
 from app.services.tpu_mapping import identificar_movimento_encerramento
 from app.core.listing import apply_listing_sort
 
+PREFIXO_ACOMPANHAMENTO = "juri-"
+
+
+def _do_acompanhamento(codigo: Any) -> bool:
+    return str(codigo or "").startswith(PREFIXO_ACOMPANHAMENTO)
+
+
 class LegalActionService:
     """
     Serviço para operações de ações jurídicas
@@ -356,10 +363,22 @@ class LegalActionService:
                 db_action.partes.append(ProcessoParte(**p))
 
         if movimentos_data is not None:
-            db_action.movimentos.clear()
-            for m in movimentos_data:
-                db_action.movimentos.append(ProcessoMovimento(**m))
-            db_action.closing_date = LegalActionService._infer_closing_date(movimentos_data)
+            # Andamentos do acompanhamento ficam como estão: guardam quando foram
+            # tratados e são a chave dos prazos. O formulário só mexe nos manuais.
+            acompanhados = [m for m in db_action.movimentos if _do_acompanhamento(m.codigo)]
+            manuais = [m for m in movimentos_data if not _do_acompanhamento(m.get("codigo"))]
+            db_action.movimentos = acompanhados + [ProcessoMovimento(**m) for m in manuais]
+            db_action.closing_date = LegalActionService._infer_closing_date(
+                manuais
+                + [
+                    {
+                        "nome": m.nome,
+                        "codigo": m.codigo,
+                        "data_hora": m.data_hora.isoformat() if m.data_hora else None,
+                    }
+                    for m in acompanhados
+                ]
+            )
 
         new_assigned_users = None
         new_user_ids_to_notify: set[int] = set()
