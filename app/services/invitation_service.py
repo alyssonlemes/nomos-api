@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 from app.models.invitation import Invitation, InvitationStatus
+from app.models.user import User
 
 class InvitationService:
     """Service para operações com convites"""
@@ -15,7 +16,16 @@ class InvitationService:
         ).first()
 
         if existing_accepted:
-            raise ValueError("User already accepted an invitation for this organization")
+            membro = db.query(User.id).filter(
+                User.email == email,
+                User.organization_id == organization_id,
+            ).first()
+            if membro:
+                raise ValueError("Este usuário já faz parte da organização.")
+            # Aceite antigo de quem saiu ou foi excluído: não vale mais e
+            # bloquearia o próximo aceite (email, organização e status são únicos).
+            db.delete(existing_accepted)
+            db.flush()
 
         # Se já existe um convite pendente, retorne-o em vez de criar duplicado
         existing_pending = db.query(Invitation).filter(
@@ -69,6 +79,7 @@ class InvitationService:
         invitation = db.query(Invitation).filter(Invitation.id == invitation_id).first()
 
         if invitation:
+            InvitationService._liberar_status(db, invitation, InvitationStatus.ACCEPTED)
             invitation.status = InvitationStatus.ACCEPTED
             db.commit()
             db.refresh(invitation)
@@ -81,11 +92,26 @@ class InvitationService:
         invitation = db.query(Invitation).filter(Invitation.id == invitation_id).first()
         
         if invitation:
+            InvitationService._liberar_status(db, invitation, InvitationStatus.REJECTED)
             invitation.status = InvitationStatus.REJECTED
             db.commit()
             db.refresh(invitation)
         
         return invitation
+
+    @staticmethod
+    def _liberar_status(db: Session, invitation: Invitation, status: InvitationStatus) -> None:
+        """Apaga o convite anterior do mesmo email e organização que já está nesse status.
+
+        A tabela só aceita um convite por email, organização e status. Sem isso,
+        recusar o segundo convite (ou aceitar de novo depois de sair) quebra.
+        """
+        db.query(Invitation).filter(
+            Invitation.email == invitation.email,
+            Invitation.organization_id == invitation.organization_id,
+            Invitation.status == status,
+            Invitation.id != invitation.id,
+        ).delete(synchronize_session=False)
     
     @staticmethod
     def delete(db: Session, invitation_id: int) -> bool:

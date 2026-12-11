@@ -17,6 +17,11 @@ from app.services.access_profile_service import AccessProfileService
 
 router = APIRouter()
 
+_SITUACAO_CONVITE = {
+    InvitationStatus.ACCEPTED: "aceito",
+    InvitationStatus.REJECTED: "recusado",
+}
+
 @router.post(
     "",
     response_model=InvitationResponse,
@@ -84,14 +89,17 @@ def invite_user(
             detail="Apenas o administrador pode convidar outro administrador.",
         )
 
-    invitation = InvitationService.create(
-        db=db,
-        email=invite_in.email,
-        organization_id=current_user.organization_id,
-        invited_by_id=current_user.id,
-        role=papel_convite(perfil.name),
-        profile_id=perfil.id,
-    )
+    try:
+        invitation = InvitationService.create(
+            db=db,
+            email=invite_in.email,
+            organization_id=current_user.organization_id,
+            invited_by_id=current_user.id,
+            role=papel_convite(perfil.name),
+            profile_id=perfil.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     
     return invitation
 
@@ -101,7 +109,7 @@ def invite_user(
     summary="Listar convites da organização"
 )
 def list_organization_invitations(
-    status_filter: Optional[str] = Query(None, description="Filtrar por status (pending/accepted/rejected)"),
+    status_filter: Optional[InvitationStatus] = Query(None, description="Filtrar por status (pending/accepted/rejected)"),
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
@@ -218,7 +226,7 @@ def accept_invitation(
     if invitation.status != InvitationStatus.PENDING:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Este convite já foi {invitation.status}"
+            detail=f"Este convite já foi {_SITUACAO_CONVITE.get(invitation.status, 'respondido')}"
         )
     
     if current_user.organization_id is not None:
@@ -290,7 +298,7 @@ def reject_invitation(
     if invitation.status != InvitationStatus.PENDING:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Este convite já foi {invitation.status}"
+            detail=f"Este convite já foi {_SITUACAO_CONVITE.get(invitation.status, 'respondido')}"
         )
     
     invitation = InvitationService.reject(db=db, invitation_id=invitation_id)
