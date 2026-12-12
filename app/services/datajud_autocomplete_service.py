@@ -463,8 +463,8 @@ class DataJudAutoCompleteService:
         else:
             numero_cnj = str(raw_num)
 
-        # Classe processual
-        classe_raw = source.get("classeProcessual") or {}
+        # Classe processual: no DataJud o campo é "classe" ({codigo, nome}).
+        classe_raw = source.get("classe") or source.get("classeProcessual") or {}
         if isinstance(classe_raw, str):
             classe_codigo, classe_nome = classe_raw, None
         else:

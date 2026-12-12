@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.domain.prazo_processual import (
     STATUS_ABERTO,
     STATUS_CONFERIR,
+    STATUS_CUMPRIDO,
     STATUS_NENHUM,
     apenas_digitos,
     decidir_prazo,
@@ -293,7 +294,7 @@ def _aplicar_lista(
         .all()
     }
     ids_no_aviso: set[str] = set()
-    novos: list[tuple[ProcessoMovimento, dict[str, Any]]] = []
+    novos: list[tuple[str, dict[str, Any]]] = []
     for movimentacao in itens:
         identificador = _id_juri(movimentacao)
         if identificador and identificador in ids_no_aviso:
@@ -304,22 +305,21 @@ def _aplicar_lista(
         if identificador:
             ids_no_aviso.add(identificador)
         ocupados.add(codigo)
-        novos.append((_gravar(db, registro, movimentacao, codigo, primeira_carga), movimentacao))
+        novos.append((codigo, movimentacao))
     if not novos:
         return
 
     agora = datetime.now(timezone.utc)
     em_aberto = permanecer_a_tratar([item for _, item in novos], primeira_carga)
     if primeira_carga:
-        em_aberto = _um_so_do_historico(anteriores, em_aberto, agora)
+        em_aberto = _um_so_do_historico(db, anteriores, em_aberto, agora)
     elif lote.novas is not None and len(em_aberto) > lote.novas:
         # O que passa da quantidade de novas é histórico que não tinha chegado.
         em_aberto = _mais_recentes(em_aberto, max(lote.novas, 0))
     abertos = {id(item) for item in em_aberto}
-    if len(abertos) < len(novos):
-        for salvo, item in novos:
-            if id(item) not in abertos:
-                salvo.tratado_em = agora
+    for codigo, item in novos:
+        tratado_em = None if id(item) in abertos else agora
+        _gravar(db, registro, item, codigo, primeira_carga, tratado_em)
     for item in em_aberto:
         _avisar(db, registro, item)
 
@@ -383,6 +383,7 @@ def _mais_recentes(movimentos: list[dict[str, Any]], quantidade: int) -> list[di
 
 
 def _um_so_do_historico(
+    db: Session,
     anteriores: list[ProcessoMovimento],
     em_aberto: list[dict[str, Any]],
     agora: datetime,
@@ -396,7 +397,19 @@ def _um_so_do_historico(
         return []
     for mov in pendentes:
         mov.tratado_em = agora
+    _fechar_prazos(db, pendentes)
     return em_aberto
+
+
+def _fechar_prazos(db: Session, movimentos: list[ProcessoMovimento]) -> None:
+    """Andamento do histórico que deixou de ser o mais recente não segura prazo aberto."""
+    if not movimentos:
+        return
+    db.query(ProcessoPrazo).filter(
+        ProcessoPrazo.legal_action_id == movimentos[0].legal_action_id,
+        ProcessoPrazo.escavador_movimentacao_id.in_([mov.codigo for mov in movimentos]),
+        ProcessoPrazo.status.in_((STATUS_ABERTO, STATUS_CONFERIR)),
+    ).update({ProcessoPrazo.status: STATUS_CUMPRIDO}, synchronize_session=False)
 
 
 def _do_historico(movimento: ProcessoMovimento) -> bool:
@@ -413,7 +426,9 @@ def _gravar(
     movimentacao: dict[str, Any],
     codigo: str,
     historico: bool = False,
+    tratado_em: Optional[datetime] = None,
 ) -> ProcessoMovimento:
+    """Grava o andamento. O que já chega tratado (histórico) não abre prazo."""
     acao = registro.legal_action
     conteudo = _conteudo(movimentacao)
     data_mov = _data(movimentacao.get("data"))
@@ -434,9 +449,10 @@ def _gravar(
         nome=conteudo[:4000],
         data_hora=datetime.combine(data_mov, datetime.min.time(), tzinfo=timezone.utc) if data_mov else None,
         complemento_json=json.dumps(complemento, ensure_ascii=False),
+        tratado_em=tratado_em,
     )
     db.add(movimento)
-    if calculado.status != STATUS_NENHUM:
+    if calculado.status != STATUS_NENHUM and tratado_em is None:
         db.add(
             ProcessoPrazo(
                 organization_id=acao.organization_id,

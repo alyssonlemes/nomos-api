@@ -11,6 +11,7 @@ from app.models.legal_action import LegalAction
 from app.models.notification import Notification
 from app.models.processo_monitoramento import ProcessoMonitoramento
 from app.models.processo_movimento import ProcessoMovimento
+from app.models.processo_prazo import ProcessoPrazo
 from app.models.user import User
 from app.services.jurimai_callback_service import (
     TEXTO_SEGREDO,
@@ -162,6 +163,31 @@ class AvisoDeProcessoTest(unittest.TestCase):
 
         self.assertEqual([mov.nome for mov in self._abertos()], ["Sentença"])
         self.assertEqual(self.db.query(Notification).count(), 1)
+
+    def _prazos_abertos(self):
+        prazos = self.db.query(ProcessoPrazo).filter(ProcessoPrazo.status.in_(("aberto", "conferir")))
+        return sorted(prazo.conteudo for prazo in prazos)
+
+    def test_historico_antigo_nao_abre_prazo(self):
+        self._processar(
+            aviso_iniciado(
+                [
+                    {"id": "a1", "data": "2024-05-10", "nome": "Citação", "descricao": "Expedida carta de citação."},
+                    {"id": "a2", "data": "2025-02-01", "nome": "Intimação", "descricao": "Manifeste-se em 15 dias."},
+                    {"id": "a3", "data": "2025-08-10", "nome": "Decisão", "descricao": "Defiro a liminar."},
+                ]
+            )
+        )
+
+        self.assertEqual(self._prazos_abertos(), ["Decisão. Defiro a liminar."])
+
+    def test_parte_mais_nova_do_historico_fecha_o_prazo_da_anterior(self):
+        self._processar(aviso_iniciado([{"data": "2024-05-10", "nome": "Intimação"}], parte=1, partes=2))
+        self.assertEqual(self._prazos_abertos(), ["Intimação"])
+
+        self._processar(aviso_iniciado([{"data": "2025-08-10", "nome": "Sentença"}], parte=2, partes=2))
+
+        self.assertEqual(self._prazos_abertos(), ["Sentença"])
 
     def test_movimentacao_nova_fica_a_tratar_e_avisa(self):
         self._processar(aviso_iniciado([{"data": "2025-08-10", "nome": "Conclusos"}]))

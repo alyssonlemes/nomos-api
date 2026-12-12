@@ -15,12 +15,19 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Optional
 
-_PRAZO_DIAS = re.compile(r"prazo\s+de\s+(\d{1,3})\s+dias?", re.IGNORECASE)
+# "prazo de 15 dias", "no prazo de 15 (quinze) dias", "manifeste-se em 5 dias úteis".
+_PRAZO_DIAS = re.compile(
+    r"(?:prazo\s+(?:legal\s+)?de|\bem)\s+(\d{1,3})\s*(?:\([^)\d]{1,40}\)\s*)?dias?\b",
+    re.IGNORECASE,
+)
 _RELEVANTE = re.compile(
     r"intima|cita[cç][aã]o|publica|despacho|decis[aã]o|senten[cç]a|"
     r"contestar|impugn|manifest|embargo|recurso|audi[eê]ncia|prazo",
     re.IGNORECASE,
 )
+
+# "Conclusos para despacho/decisão/sentença" é o processo indo ao juiz: não corre prazo para a parte.
+_CONCLUSOS = re.compile(r"^\s*conclus[oa]s?\b", re.IGNORECASE)
 
 STATUS_ABERTO = "aberto"
 STATUS_CONFERIR = "conferir"
@@ -123,6 +130,8 @@ def decidir_prazo(
     dias = extrair_dias_prazo(texto)
     tipo_norm = normalizar_tipo(tipo)
     relevante = tipo_norm == "PUBLICACAO" or _RELEVANTE.search(texto) is not None
+    if _CONCLUSOS.match(conteudo or ""):
+        relevante = False
 
     if dias and data_movimentacao:
         return PrazoCalculado(
