@@ -351,7 +351,7 @@ def _mesmo_andamento(movimento: ProcessoMovimento, item: dict[str, Any], exato: 
     salvo = _normalizar(movimento.nome)
     if exato:
         return salvo == _normalizar(_conteudo(item)[:4000])
-    nome = _normalizar(str(item.get("nome") or ""))
+    nome = _normalizar(item.get("nome"))
     return bool(nome) and (salvo == nome or salvo.startswith(f"{nome}. "))
 
 
@@ -559,7 +559,7 @@ def _dia(valor: Optional[datetime]) -> Optional[date]:
 
 
 def _normalizar(texto: object) -> str:
-    return " ".join(str(texto or "").split()).casefold()
+    return " ".join(html.unescape(str(texto or "")).split()).casefold()
 
 
 def _data(valor: object) -> Optional[date]:
