@@ -211,6 +211,13 @@ class AvisoDeProcessoTest(unittest.TestCase):
         self.assertEqual(len(self._movimentos()), 1)
         self.assertEqual(self.db.query(Notification).count(), 1)
 
+    def test_entidades_html_do_texto_sao_convertidas(self):
+        self._processar(
+            aviso_movimentacao([{"data": "2026-11-18", "nome": "Ac&oacute;rd&atilde;o. Apelacao N&ordm; 1016124"}])
+        )
+
+        self.assertEqual([mov.nome for mov in self._movimentos()], ["Acórdão. Apelacao Nº 1016124"])
+
     def test_localiza_pelo_numero_quando_o_id_nao_bate(self):
         self._processar(aviso_movimentacao([{"data": "2026-12-11", "nome": "Intimação"}], monitoramento_id=999))
 

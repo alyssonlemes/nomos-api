@@ -17,6 +17,7 @@ caso fica um aviso para conferir nos autos, sem consultar a lista.
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import logging
 from dataclasses import dataclass
@@ -435,7 +436,7 @@ def _gravar(
     calculado = decidir_prazo(
         tipo="ANDAMENTO",
         conteudo=conteudo,
-        texto_extra=str(movimentacao.get("nome") or ""),
+        texto_extra=_texto(movimentacao.get("nome")),
         data_movimentacao=data_mov,
     )
     complemento: dict[str, Any] = {"origem": "ANDAMENTO", "grau": movimentacao.get("grau")}
@@ -475,7 +476,7 @@ def _avisar(db: Session, registro: ProcessoMonitoramento, movimentacao: dict[str
     calculado = decidir_prazo(
         tipo="ANDAMENTO",
         conteudo=conteudo,
-        texto_extra=str(movimentacao.get("nome") or ""),
+        texto_extra=_texto(movimentacao.get("nome")),
         data_movimentacao=data_mov,
     )
     titulo, mensagem = _texto_alerta(
@@ -495,9 +496,14 @@ def _mais_recente(movimentos: list[dict[str, Any]]) -> dict[str, Any]:
     return max(movimentos, key=ordem)
 
 
+def _texto(valor: object) -> str:
+    """A Juri+ manda o texto com entidades HTML (N&ordm;, &quot;); grava já convertido."""
+    return html.unescape(str(valor or "")).strip()
+
+
 def _conteudo(movimentacao: dict[str, Any]) -> str:
-    nome = str(movimentacao.get("nome") or "").strip()
-    descricao = str(movimentacao.get("descricao") or movimentacao.get("conteudo") or "").strip()
+    nome = _texto(movimentacao.get("nome"))
+    descricao = _texto(movimentacao.get("descricao") or movimentacao.get("conteudo"))
     if nome and descricao and descricao not in nome:
         return f"{nome}. {descricao}"
     return descricao or nome or "Movimentação sem texto"
