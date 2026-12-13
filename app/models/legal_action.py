@@ -81,6 +81,8 @@ class LegalAction(Base):
     datajud_synced_at = Column(DateTime(timezone=True))  # última sync com CNJ
     datajud_last_update = Column(String)   # dataHoraUltimaAtualizacao do CNJ
     datajud_preserve_manual = Column(Boolean, default=False)  # proteger edições manuais
+    # Até quando as intimações do processo já foram buscadas no DJEN pelo número.
+    djen_buscado_ate = Column(DateTime(timezone=True), nullable=True)
 
     # Relacionamentos DataJud
     partes = relationship("ProcessoParte", back_populates="legal_action", cascade="all, delete-orphan")

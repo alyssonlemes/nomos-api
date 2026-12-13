@@ -18,6 +18,7 @@ from app.api.endpoints import (
     notifications_router,
     access_profiles_router,
     jurimai_callback_router,
+    intimacoes_router,
 )
 
 api_router = APIRouter()
@@ -122,4 +123,10 @@ api_router.include_router(
     jurimai_callback_router,
     prefix="/integracao/juri",
     tags=["Acompanhamento de processos"],
+)
+
+api_router.include_router(
+    intimacoes_router,
+    prefix="/intimacoes",
+    tags=["Intimações (DJEN)"],
 )

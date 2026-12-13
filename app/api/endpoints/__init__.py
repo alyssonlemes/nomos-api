@@ -15,6 +15,7 @@ from app.api.endpoints.activities import router as activities_router
 from app.api.endpoints.notifications import router as notifications_router
 from app.api.endpoints.access_profiles import router as access_profiles_router
 from app.api.endpoints.jurimai_callback import router as jurimai_callback_router
+from app.api.endpoints.intimacoes import router as intimacoes_router
 
 __all__ = [
     "auth_router",
@@ -34,4 +35,5 @@ __all__ = [
     "notifications_router",
     "access_profiles_router",
     "jurimai_callback_router",
+    "intimacoes_router",
 ]

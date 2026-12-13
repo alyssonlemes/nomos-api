@@ -273,7 +273,7 @@ def _consulta_publicacoes(db: Session, organization_id: int, user_id: Optional[i
         )
         .filter(
             LegalAction.organization_id == organization_id,
-            ProcessoMovimento.codigo.like("juri-%"),
+            or_(ProcessoMovimento.codigo.like("juri-%"), ProcessoMovimento.codigo.like("djen-%")),
         )
     )
     if user_id is not None:

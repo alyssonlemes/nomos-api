@@ -41,6 +41,7 @@ from app.models.notification import Notification
 from app.models.processo_monitoramento import ProcessoMonitoramento
 from app.models.processo_movimento import ProcessoMovimento
 from app.models.processo_prazo import ProcessoPrazo
+from app.services.djen_service import DjenService
 from app.services.jurimai_client import JurimaiClient, JurimaiError
 
 logger = logging.getLogger(__name__)
@@ -317,6 +318,13 @@ def _aplicar_lista(
     elif lote.novas is not None and len(em_aberto) > lote.novas:
         # O que passa da quantidade de novas é histórico que não tinha chegado.
         em_aberto = _mais_recentes(em_aberto, max(lote.novas, 0))
+    # A intimação que já entrou pelo DJEN fica gravada, mas sem segundo prazo nem segundo aviso.
+    pelo_djen = {
+        id(item)
+        for item in em_aberto
+        if DjenService.cobre_andamento_da_juri(db, registro.legal_action_id, _conteudo(item), _data(item.get("data")))
+    }
+    em_aberto = [item for item in em_aberto if id(item) not in pelo_djen]
     abertos = {id(item) for item in em_aberto}
     for codigo, item in novos:
         tratado_em = None if id(item) in abertos else agora

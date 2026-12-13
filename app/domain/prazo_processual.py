@@ -50,12 +50,45 @@ def normalizar_tipo(tipo: Optional[str]) -> str:
     sem_acento = "".join(ch for ch in texto if unicodedata.category(ch) != "Mn")
     return sem_acento.strip().upper()
 
+# Intimações costumam escrever só por extenso: "no prazo de quinze dias".
+_POR_EXTENSO = {
+    "um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6,
+    "sete": 7, "oito": 8, "nove": 9, "dez": 10, "onze": 11, "doze": 12, "treze": 13,
+    "quatorze": 14, "catorze": 14, "quinze": 15, "dezesseis": 16, "dezessete": 17,
+    "dezoito": 18, "dezenove": 19, "vinte": 20, "trinta": 30, "quarenta": 40,
+    "cinquenta": 50, "sessenta": 60, "noventa": 90,
+}
+_PRAZO_EXTENSO = re.compile(
+    r"(?:prazo\s+(?:legal\s+)?(?:comum\s+)?de|\bem)\s+([a-z]+(?:\s+e\s+[a-z]+)?)\s+(?:\(\d{1,3}\)\s*)?dias?\b"
+)
+
+
+def _sem_acento(texto: str) -> str:
+    decomposto = unicodedata.normalize("NFD", texto)
+    return "".join(ch for ch in decomposto if unicodedata.category(ch) != "Mn").lower()
+
+
+def _valor_por_extenso(expressao: str) -> Optional[int]:
+    total = 0
+    for parte in expressao.split(" e "):
+        valor = _POR_EXTENSO.get(parte.strip())
+        if valor is None:
+            return None
+        total += valor
+    return total
+
+
 def extrair_dias_prazo(texto: str) -> Optional[int]:
     encontrado = _PRAZO_DIAS.search(texto or "")
-    if not encontrado:
-        return None
-    dias = int(encontrado.group(1))
-    if dias < 1 or dias > 365:
+    if encontrado:
+        dias: Optional[int] = int(encontrado.group(1))
+    else:
+        dias = None
+        for candidato in _PRAZO_EXTENSO.finditer(_sem_acento(texto or "")):
+            dias = _valor_por_extenso(candidato.group(1))
+            if dias is not None:
+                break
+    if dias is None or dias < 1 or dias > 365:
         return None
     return dias
 

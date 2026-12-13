@@ -15,6 +15,8 @@ from app.models.processo_movimento import ProcessoMovimento
 from app.models.processo_monitoramento import ProcessoMonitoramento
 from app.models.processo_prazo import ProcessoPrazo
 from app.models.escavador_callback import EscavadorCallback
+from app.models.advogado_oab import AdvogadoOab
+from app.models.intimacao import Intimacao
 from app.models.activity import (
     Activity,
     ActivityAttachment,
@@ -42,6 +44,8 @@ __all__ = [
     "ProcessoMonitoramento",
     "ProcessoPrazo",
     "EscavadorCallback",
+    "AdvogadoOab",
+    "Intimacao",
     "Activity",
     "ActivityAttachment",
     "ActivityColumn",

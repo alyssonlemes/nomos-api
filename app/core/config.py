@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     # URL pública desta API, sem barra no final. A Juri+ só aceita HTTPS.
     API_PUBLIC_URL: Optional[str] = None
 
+    # DJEN (CNJ) — intimações pela OAB dos advogados. API pública e gratuita.
+    DJEN_API_BASE: str = "https://comunicaapi.pje.jus.br"
+    # Busca automática em segundo plano. Só roda com Postgres (precisa da trava do banco).
+    DJEN_CAPTURA_ATIVA: bool = True
+    DJEN_INTERVALO_HORAS: float = 4
+
     # Frontend publicado (ex: https://nomos-web.onrender.com)
     FRONTEND_URL: Optional[str] = None
 

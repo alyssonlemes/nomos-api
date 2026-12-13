@@ -1,3 +1,4 @@
+import logging
 from typing import Optional, List, Tuple, Any
 from datetime import date, datetime
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -11,15 +12,19 @@ from app.models.processo_movimento import ProcessoMovimento
 from app.models.processo_parte import ProcessoParte
 from app.models.user import User
 from app.schemas.legal_action import LegalActionCreate, LegalActionUpdate
+from app.services.djen_service import DjenService
 from app.services.notification_service import NotificationService
 from app.services.tpu_mapping import identificar_movimento_encerramento
 from app.core.listing import apply_listing_sort
 
-PREFIXO_ACOMPANHAMENTO = "juri-"
+logger = logging.getLogger(__name__)
+
+# Andamentos que chegam sozinhos: avisos da Juri+ e intimações do DJEN.
+PREFIXOS_ACOMPANHAMENTO = ("juri-", "djen-")
 
 
 def _do_acompanhamento(codigo: Any) -> bool:
-    return str(codigo or "").startswith(PREFIXO_ACOMPANHAMENTO)
+    return str(codigo or "").startswith(PREFIXOS_ACOMPANHAMENTO)
 
 
 class LegalActionService:
@@ -280,6 +285,14 @@ class LegalActionService:
 
         db.add(db_action)
         db.commit()
+
+        # Intimações do DJEN que chegaram antes do cadastro passam a ser do processo.
+        try:
+            if DjenService.vincular_pendentes(db, db_action):
+                db.commit()
+        except Exception:  # o cadastro já está gravado; o vínculo pode ser refeito na tela
+            db.rollback()
+            logger.exception("Falha ao ligar as intimações do DJEN ao processo %s", db_action.id)
 
         for assigned_user in assigned_users:
             if user_id is not None and assigned_user.id == user_id:
