@@ -361,6 +361,40 @@ class ClienteTest(unittest.TestCase):
         with self.assertRaises(DjenError):
             list(cliente.comunicacoes_da_oab("1", "SP", HOJE, HOJE))
 
+    def test_consulta_passa_pelo_proxy_configurado(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        pedidos = []
+
+        class Proxy(BaseHTTPRequestHandler):
+            def do_GET(self):
+                pedidos.append((self.path, self.headers.get("Proxy-Authorization")))
+                corpo = b'{"count": 1, "items": [{"id": 7}]}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(corpo)))
+                self.end_headers()
+                self.wfile.write(corpo)
+
+            def log_message(self, *args):
+                pass
+
+        servidor = HTTPServer(("127.0.0.1", 0), Proxy)
+        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        try:
+            porta = servidor.server_address[1]
+            cliente = DjenClient(
+                base_url="http://djen.invalido", dormir=lambda s: None, pausa=0,
+                proxy_url=f"http://nomos:segredo@127.0.0.1:{porta}",
+            )
+            itens = list(cliente.comunicacoes_do_processo("1" * 20, HOJE, HOJE))
+        finally:
+            servidor.shutdown()
+        self.assertEqual(itens, [{"id": 7}])
+        self.assertTrue(pedidos[0][0].startswith("http://djen.invalido/api/v1/comunicacao?"))
+        self.assertTrue(pedidos[0][1].startswith("Basic "))
+
 
 if __name__ == "__main__":
     unittest.main()

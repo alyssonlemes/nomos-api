@@ -4,6 +4,10 @@ Contrato em https://comunicaapi.pje.jus.br/swagger/index.html (djen.yml).
 A consulta é gratuita e sem autenticação, mas tem controle de taxa por IP
 (cabeçalhos x-ratelimit-*). Ao receber 429, a orientação do CNJ é esperar um
 minuto. Usar vários IPs para escapar do limite é tratado como abuso.
+
+O DJEN só atende quem está no Brasil (o CloudFront do CNJ bloqueia outros
+países). Se a API roda fora do país, DJEN_PROXY_URL aponta para um proxy
+num servidor brasileiro, usado só por este cliente.
 """
 
 from __future__ import annotations
@@ -40,10 +44,16 @@ class DjenClient:
         base_url: str | None = None,
         dormir: Callable[[float], None] = time.sleep,
         pausa: float = PAUSA_ENTRE_CHAMADAS,
+        proxy_url: str | None = None,
     ):
         self._base = (base_url or settings.DJEN_API_BASE).rstrip("/")
         self._dormir = dormir
         self._pausa = pausa
+        proxy = settings.DJEN_PROXY_URL if proxy_url is None else proxy_url
+        # Sem proxy configurado, nada de proxy do ambiente: o caminho fica explícito.
+        self._abrir = request.build_opener(
+            request.ProxyHandler({"http": proxy, "https": proxy} if proxy else {})
+        ).open
 
     def comunicacoes_da_oab(self, numero_oab: str, uf_oab: str, inicio: date, fim: date) -> Iterator[dict[str, Any]]:
         """Todas as comunicações em que a OAB aparece, disponibilizadas entre as datas."""
@@ -93,13 +103,18 @@ class DjenClient:
                 self._dormir(self._pausa)
             req = request.Request(url, headers={"Accept": "application/json", "User-Agent": "Nomos/1.0"})
             try:
-                with request.urlopen(req, timeout=TEMPO_LIMITE) as resposta:
+                with self._abrir(req, timeout=TEMPO_LIMITE) as resposta:
                     return json.loads(resposta.read().decode("utf-8") or "{}")
             except error.HTTPError as exc:
                 if exc.code == 429 and tentativa == 1:
                     logger.info("DJEN: limite de requisições; esperando %ss.", ESPERA_LIMITE_TAXA)
                     self._dormir(ESPERA_LIMITE_TAXA)
                     continue
+                if exc.code == 403:
+                    logger.error(
+                        "DJEN recusou a consulta (403). O CNJ bloqueia acessos de fora do Brasil; "
+                        "confira DJEN_PROXY_URL."
+                    )
                 raise DjenError(f"DJEN respondeu {exc.code}.", exc.code) from exc
             except (error.URLError, TimeoutError, ValueError) as exc:
                 raise DjenError(f"DJEN indisponível: {exc}", 503) from exc

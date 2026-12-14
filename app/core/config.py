@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # DJEN (CNJ) — intimações pela OAB dos advogados. API pública e gratuita.
     DJEN_API_BASE: str = "https://comunicaapi.pje.jus.br"
     # Busca automática em segundo plano. Só roda com Postgres (precisa da trava do banco).
+    # Proxy no Brasil para as consultas ao DJEN (ex.: http://usuario:senha@ip:8888).
+    # Necessário quando a API roda fora do país; vazio = conexão direta.
+    DJEN_PROXY_URL: str = ""
     DJEN_CAPTURA_ATIVA: bool = True
     DJEN_INTERVALO_HORAS: float = 4
 
