@@ -75,6 +75,27 @@ class ChaveDoDataJud(unittest.TestCase):
             self.assertIsNone(datajud_chave.renovar(ANTIGA))
 
 
+class RespostaIncompleta(unittest.TestCase):
+    def _consultar(self, *respostas):
+        fila = [_Resposta(json.dumps(r).encode()) for r in respostas]
+        with patch("urllib.request.urlopen", side_effect=fila), patch("time.sleep"):
+            return DataJudBatchService._post_json("https://datajud/x", NOVA, {})
+
+    def test_vazio_parcial_tenta_de_novo(self):
+        parcial = {"timed_out": False, "_shards": {"failed": 2}, "hits": {"hits": []}}
+        achou = {"timed_out": False, "_shards": {"failed": 0}, "hits": {"hits": [{"_id": "1"}]}}
+        self.assertEqual(self._consultar(parcial, achou), achou)
+
+    def test_sempre_parcial_vira_erro_e_nao_inexistente(self):
+        parcial = {"timed_out": True, "_shards": {"failed": 0}, "hits": {"hits": []}}
+        with self.assertRaisesRegex(RuntimeError, "Timeout"):
+            self._consultar(parcial, parcial, parcial)
+
+    def test_vazio_completo_e_aceito(self):
+        vazio = {"timed_out": False, "_shards": {"failed": 0}, "hits": {"hits": []}}
+        self.assertEqual(self._consultar(vazio), vazio)
+
+
 class TribunalPeloNumero(unittest.TestCase):
     def test_codigos_do_cnj(self):
         for segmento, esperado in {

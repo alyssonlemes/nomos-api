@@ -139,8 +139,15 @@ class DataJudBatchService:
                     request,
                     timeout=timeout,
                 ) as response:
-                    body = response.read().decode("utf-8")
-                    return json.loads(body)
+                    resultado = json.loads(response.read().decode("utf-8"))
+                if not DataJudBatchService._resposta_incompleta(resultado):
+                    return resultado
+                # Sobrecarregado, o DataJud responde 200 sem ter olhado tudo: o processo
+                # pareceria não existir. Tenta de novo em vez de aceitar o vazio.
+                last_error = TimeoutError("resposta incompleta do DataJud")
+                logger.warning("DataJud: resposta incompleta (tentativa %s)", attempt)
+                if attempt < DataJudBatchService.MAX_RETRIES:
+                    time.sleep(attempt * 1.5)
             except urllib.error.HTTPError as exc:
                 error_body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
                 if exc.code == 401 and not renovou:
@@ -169,6 +176,14 @@ class DataJudBatchService:
                 raise RuntimeError("Resposta inválida do DataJud") from exc
 
         raise RuntimeError(f"Timeout ao consultar DataJud: {last_error}")
+
+    @staticmethod
+    def _resposta_incompleta(resultado: Dict[str, Any]) -> bool:
+        """Busca vazia em que parte do índice falhou ou estourou o tempo."""
+        if (resultado.get("hits") or {}).get("hits"):
+            return False
+        falhas = (resultado.get("_shards") or {}).get("failed") or 0
+        return bool(resultado.get("timed_out")) or falhas > 0
 
     @staticmethod
     def _extract_total(response_data: Dict[str, Any]) -> int:
