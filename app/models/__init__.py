@@ -13,6 +13,7 @@ from app.models.jurimetria_dataset import JurimetriaDataset
 from app.models.processo_parte import ProcessoParte
 from app.models.processo_movimento import ProcessoMovimento
 from app.models.processo_monitoramento import ProcessoMonitoramento
+from app.models.jurimai_conta import JurimaiConta
 from app.models.processo_prazo import ProcessoPrazo
 from app.models.escavador_callback import EscavadorCallback
 from app.models.advogado_oab import AdvogadoOab
@@ -42,6 +43,7 @@ __all__ = [
     "ProcessoParte",
     "ProcessoMovimento",
     "ProcessoMonitoramento",
+    "JurimaiConta",
     "ProcessoPrazo",
     "EscavadorCallback",
     "AdvogadoOab",

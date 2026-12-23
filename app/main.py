@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 import app.models  # noqa: F401
 from app.api import api_router
 from app.core.config import settings
-from app.services import djen_agendador
+from app.services import djen_agendador, jurimai_conta_service
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -32,11 +32,13 @@ app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 @app.on_event("startup")
 async def iniciar_tarefas() -> None:
     djen_agendador.iniciar()
+    jurimai_conta_service.iniciar()
 
 
 @app.on_event("shutdown")
 async def parar_tarefas() -> None:
     await djen_agendador.parar()
+    await jurimai_conta_service.parar()
 
 
 @app.exception_handler(IntegrityError)

@@ -34,6 +34,8 @@ class JurimaiClient:
     def __init__(self, token: str | None = None, base_url: str | None = None):
         self._token = token if token is not None else settings.JURIMAI_API_TOKEN
         self._base = (base_url or settings.JURIMAI_API_BASE).rstrip("/")
+        # Saldo informado no cabeçalho da última resposta, em centavos.
+        self.saldo_centavos: int | None = None
 
     def criar_monitoramento(self, numero: str, callback_url: str) -> dict[str, Any]:
         """POST /api/v2/monitoramentos. Cobrança mensal do processo acompanhado."""
@@ -90,6 +92,8 @@ class JurimaiClient:
         req = request.Request(f"{self._base}{path}", data=data, headers=headers, method=method)
         try:
             with request.urlopen(req, timeout=timeout) as response:
+                saldo = str(response.headers.get("X-Saldo-Centavos") or "").strip()
+                self.saldo_centavos = int(saldo) if saldo.lstrip("-").isdigit() else None
                 raw = response.read().decode("utf-8")
                 if not raw or raw.strip() in ("", "[]"):
                     return {}
