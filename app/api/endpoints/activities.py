@@ -272,4 +272,11 @@ def delete_activity_column(
             detail="Não é possível deletar colunas padrão",
         )
 
+    # Sem a coluna, as atividades dela deixariam de aparecer no quadro.
+    if ActivityColumnService.contar_atividades(db, column):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Esta coluna tem atividades. Mova-as para outra coluna antes de excluir.",
+        )
+
     ActivityColumnService.delete(db, column_id)

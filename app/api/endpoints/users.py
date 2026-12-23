@@ -6,7 +6,6 @@ from app.database import get_db
 from app.schemas.user import UserCreate, UserUpdate, UserResponse, UserRoleUpdate, UserListResponse
 from app.services.user_service import UserService
 from app.services.organization_service import OrganizationService
-from app.services.plano_service import LimiteDoPlano, PlanoService
 from app.services.access_profile_service import AcessoNegado, AccessProfileService, PerfilInvalido
 from app.models.user import User
 from app.api.deps import get_current_active_user, exigir_permissao
@@ -35,25 +34,14 @@ def register(
     - **email**: Email válido e único
     - **password**: Senha com no mínimo 6 caracteres
     - **full_name**: Nome completo (opcional)
-    - **organization_id**: ID da organização (opcional - pode criar depois)
+
+    A entrada em um escritório existente é só por convite.
     """
     if UserService.get_by_email(db, email=user_in.email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email já registrado"
         )
-    
-    if user_in.organization_id:
-        organization = OrganizationService.get_by_id(db, organization_id=user_in.organization_id)
-        if not organization:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Organização não encontrada"
-            )
-        try:
-            PlanoService.garantir_novo_usuario(db, organization.id)
-        except LimiteDoPlano as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     
     user = UserService.create(db=db, user_in=user_in)
     return user

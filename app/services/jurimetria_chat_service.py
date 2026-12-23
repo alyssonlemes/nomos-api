@@ -42,10 +42,13 @@ TRIBUNAL_ALIASES: dict[str, str] = {
     "trf1": "trf1", "trf2": "trf2", "trf3": "trf3",
     "trf4": "trf4", "trf5": "trf5", "trf6": "trf6",
     # Superiores
-    "stj": "stj", "stf": "stf", "tst": "tst", "tse": "tse", "stm": "stm",
+    "stj": "stj", "tst": "tst", "tse": "tse", "stm": "stm",
     # Militares
     "tjmmg": "tjmmg", "tjmrs": "tjmrs", "tjmsp": "tjmsp",
 }
+# Tribunais Regionais Eleitorais: aceita "tre-sp" e "tresp".
+for _uf in "ac al am ap ba ce df es go ma mg ms mt pa pb pe pi pr rj rn ro rr rs sc se sp to".split():
+    TRIBUNAL_ALIASES[f"tre-{_uf}"] = TRIBUNAL_ALIASES[f"tre{_uf}"] = f"tre-{_uf}"
 
 # Padrão CNJ: NNNNNNN-DD.AAAA.J.TT.OOOO ou 20 dígitos numéricos seguidos
 CNJ_PATTERN_FORMATTED = re.compile(

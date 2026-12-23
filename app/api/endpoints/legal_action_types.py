@@ -12,7 +12,8 @@ from app.schemas.legal_action_type import (
 )
 from app.services.legal_action_type_service import LegalActionTypeService
 from app.models.user import User
-from app.api.deps import exigir_permissao
+from app.api.deps import exigir_permissao, get_user_organization
+from app.services.catalogo_escritorio import ItemPadrao
 
 router = APIRouter()
 
@@ -26,15 +27,16 @@ def create_legal_action_type(
     data_in: LegalActionTypeCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(exigir_permissao("processos", "criar")),
+    organization_id: int = Depends(get_user_organization),
 ):
     """Cria um novo tipo de ação jurídica (catálogo)."""
-    existing = LegalActionTypeService.get_by_code(db, data_in.code.strip().lower())
+    existing = LegalActionTypeService.get_by_code(db, data_in.code.strip().lower(), organization_id)
     if existing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Já existe um tipo com este código",
         )
-    obj = LegalActionTypeService.create(db, data_in)
+    obj = LegalActionTypeService.create(db, data_in, organization_id)
     return obj
 
 @router.get(
@@ -50,10 +52,11 @@ def list_legal_action_types(
     sort_dir: Optional[str] = Query("desc", description="Direção: asc ou desc"),
     db: Session = Depends(get_db),
     current_user: User = Depends(exigir_permissao("processos", "visualizar")),
+    organization_id: int = Depends(get_user_organization),
 ):
     """Lista todos os tipos de ação jurídica com paginação."""
     items, total = LegalActionTypeService.get_all(
-        db, skip=skip, limit=limit, search=search, sort_by=sort_by, sort_dir=sort_dir
+        db, organization_id, skip=skip, limit=limit, search=search, sort_by=sort_by, sort_dir=sort_dir
     )
     return LegalActionTypeListResponse(total=total, legal_action_types=items)
 
@@ -66,9 +69,10 @@ def get_legal_action_type(
     type_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(exigir_permissao("processos", "visualizar")),
+    organization_id: int = Depends(get_user_organization),
 ):
     """Retorna um tipo de ação jurídica pelo ID."""
-    obj = LegalActionTypeService.get_by_id(db, type_id)
+    obj = LegalActionTypeService.get_by_id(db, type_id, organization_id)
     if not obj:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -86,16 +90,20 @@ def update_legal_action_type(
     data_in: LegalActionTypeUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(exigir_permissao("processos", "editar")),
+    organization_id: int = Depends(get_user_organization),
 ):
     """Atualiza um tipo de ação jurídica."""
     if data_in.code is not None:
-        existing = LegalActionTypeService.get_by_code(db, data_in.code.strip().lower())
+        existing = LegalActionTypeService.get_by_code(db, data_in.code.strip().lower(), organization_id)
         if existing and existing.id != type_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Já existe outro tipo com este código",
             )
-    obj = LegalActionTypeService.update(db, type_id, data_in)
+    try:
+        obj = LegalActionTypeService.update(db, type_id, organization_id, data_in)
+    except ItemPadrao as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     if not obj:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -112,16 +120,19 @@ def delete_legal_action_type(
     type_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(exigir_permissao("processos", "excluir")),
+    organization_id: int = Depends(get_user_organization),
 ):
     """Remove um tipo. Falha se houver ações jurídicas usando este tipo."""
-    obj = LegalActionTypeService.get_by_id(db, type_id)
+    obj = LegalActionTypeService.get_by_id(db, type_id, organization_id)
     if not obj:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tipo de ação jurídica não encontrado",
         )
     try:
-        LegalActionTypeService.delete(db, type_id)
+        LegalActionTypeService.delete(db, type_id, organization_id)
+    except ItemPadrao as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except IntegrityError:
         db.rollback()
         raise HTTPException(

@@ -20,6 +20,7 @@ class LegalActionTypeUpdate(BaseModel):
 class LegalActionTypeResponse(LegalActionTypeBase):
     """Schema de resposta para tipo de ação jurídica"""
     id: int
+    padrao: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

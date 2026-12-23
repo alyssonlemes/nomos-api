@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.services import datajud_chave
 from app.models.legal_action import LegalAction
 from app.models.processo_movimento import ProcessoMovimento
 from app.models.processo_parte import ProcessoParte
@@ -65,7 +65,7 @@ _TRIBUNAL_MAP: Dict[Tuple[str, str], str] = {}
 # Justiça Estadual (J=1, TT=01..27 = estados)
 _SIGLAS_TJ = {
     "01": "tjac", "02": "tjal", "03": "tjap", "04": "tjam", "05": "tjba",
-    "06": "tjce", "07": "tjdf", "08": "tjes", "09": "tjgo", "10": "tjma",
+    "06": "tjce", "07": "tjdft", "08": "tjes", "09": "tjgo", "10": "tjma",
     "11": "tjmt", "12": "tjms", "13": "tjmg", "14": "tjpa", "15": "tjpb",
     "16": "tjpr", "17": "tjpe", "18": "tjpi", "19": "tjrj", "20": "tjrn",
     "21": "tjrs", "22": "tjro", "23": "tjrr", "24": "tjsc", "25": "tjse",
@@ -73,11 +73,11 @@ _SIGLAS_TJ = {
 }
 for _tt, _alias in _SIGLAS_TJ.items():
     _TRIBUNAL_MAP[("8", _tt)] = _alias
-    _TRIBUNAL_MAP[("1", _tt)] = _alias
 
-# Justiça Federal (J=4, TT=01..05 = TRFs)
+# Justiça Federal (J=4, TT=01..06 = TRFs)
 _SIGLAS_TRF = {
     "01": "trf1", "02": "trf2", "03": "trf3", "04": "trf4", "05": "trf5",
+    "06": "trf6",
 }
 for _tt, _alias in _SIGLAS_TRF.items():
     _TRIBUNAL_MAP[("4", _tt)] = _alias
@@ -87,29 +87,23 @@ for _i in range(1, 25):
     _tt = str(_i).zfill(2)
     _TRIBUNAL_MAP[("5", _tt)] = f"trt{_i}"
 
-# Justiça Eleitoral (J=6)
-_SIGLAS_TRE = {
-    "01": "treac", "02": "treal", "03": "treap", "04": "tream", "05": "treba",
-    "06": "trece", "07": "tredf", "08": "trees", "09": "trego", "10": "trema",
-    "11": "tremt", "12": "trems", "13": "tremg", "14": "trepa", "15": "trepb",
-    "16": "trepr", "17": "trepe", "18": "trepi", "19": "trerj", "20": "trern",
-    "21": "trers", "22": "trero", "23": "trerr", "24": "tresc", "25": "tresp",
-    "26": "trese", "27": "treto",
-}
-for _tt, _alias in _SIGLAS_TRE.items():
-    _TRIBUNAL_MAP[("6", _tt)] = _alias
+# Justiça Eleitoral (J=6): mesma ordem de estados da Justiça Estadual.
+# A documentação do CNJ traz tre-dft, mas o endereço que responde é tre-df.
+for _tt, _alias in _SIGLAS_TJ.items():
+    _TRIBUNAL_MAP[("6", _tt)] = f"tre-{_alias[2:4]}"
 
-# Tribunais Superiores / Especiais
-_TRIBUNAL_MAP[("2", "00")] = "stj"
-_TRIBUNAL_MAP[("9", "00")] = "stf"
-_TRIBUNAL_MAP[("8", "00")] = "stm"
-
-# Justiça Militar Estadual (J=7)
+# Justiça Militar Estadual (J=9)
 _SIGLAS_TJM = {
     "13": "tjmmg", "21": "tjmrs", "26": "tjmsp",
 }
 for _tt, _alias in _SIGLAS_TJM.items():
-    _TRIBUNAL_MAP[("7", _tt)] = _alias
+    _TRIBUNAL_MAP[("9", _tt)] = _alias
+
+# Tribunais superiores (Resolução CNJ 65/2008). O STF não está no DataJud.
+_TRIBUNAL_MAP[("5", "00")] = "tst"
+_TRIBUNAL_MAP[("6", "00")] = "tse"
+# J=3 é o STJ e J=7 a Justiça Militar da União, que o DataJud reúne no STM.
+_SEGMENTOS_UNICOS = {"3": "stj", "7": "stm"}
 
 DATAJUD_BASE = "https://api-publica.datajud.cnj.jus.br"
 
@@ -148,12 +142,8 @@ class DataJudAutoCompleteService:
 
         alias = _TRIBUNAL_MAP.get((segmento_j, codigo_tt))
 
-        # Fallback para STJ/STF com código TT variável
         if alias is None:
-            if segmento_j == "2":
-                alias = "stj"
-            elif segmento_j == "9":
-                alias = "stf"
+            alias = _SEGMENTOS_UNICOS.get(segmento_j)
 
         if alias is None:
             raise ValueError(
@@ -190,7 +180,7 @@ class DataJudAutoCompleteService:
             ValueError:   Número CNJ inválido ou API Key não configurada
             RuntimeError: Erros de rede, HTTP ou parsing
         """
-        api_key = settings.DATAJUD_API_KEY
+        api_key = datajud_chave.atual()
         if not api_key:
             raise ValueError("DATAJUD_API_KEY não configurada no ambiente")
 
@@ -206,18 +196,23 @@ class DataJudAutoCompleteService:
         # Executar requisição (reutiliza helper do DataJudBatchService)
         try:
             response_data = DataJudBatchService._post_json(
-                url=url, api_key=api_key, payload=payload
+                url=url, api_key=api_key, payload=payload, timeout=REQUEST_TIMEOUT_SECONDS
             )
         except RuntimeError as exc:
             msg = str(exc)
             # Tratar casos específicos de erro HTTP
             if "HTTP 401" in msg or "HTTP 403" in msg:
                 raise RuntimeError(
-                    "Autenticação inválida com o DataJud. Verifique a DATAJUD_API_KEY."
+                    "O DataJud recusou a consulta do Nomos. Tente de novo em alguns minutos."
                 ) from exc
             if "HTTP 429" in msg:
                 raise RuntimeError(
                     "Limite de requisições do DataJud atingido. Tente novamente em instantes."
+                ) from exc
+            if "Timeout" in msg:
+                raise RuntimeError(
+                    "Timeout: o DataJud está demorando para responder. "
+                    "Tente de novo em alguns minutos ou preencha os dados à mão."
                 ) from exc
             raise
 

@@ -1,3 +1,4 @@
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.models.invitation import Invitation, InvitationStatus
 from app.models.user import User
@@ -10,14 +11,14 @@ class InvitationService:
         """Cria um novo convite"""
         # Se já existe um convite aceito para esse email e organização, não criar outro
         existing_accepted = db.query(Invitation).filter(
-            Invitation.email == email,
+            func.lower(Invitation.email) == email.lower(),
             Invitation.organization_id == organization_id,
             Invitation.status == InvitationStatus.ACCEPTED
         ).first()
 
         if existing_accepted:
             membro = db.query(User.id).filter(
-                User.email == email,
+                func.lower(User.email) == email.lower(),
                 User.organization_id == organization_id,
             ).first()
             if membro:
@@ -29,7 +30,7 @@ class InvitationService:
 
         # Se já existe um convite pendente, retorne-o em vez de criar duplicado
         existing_pending = db.query(Invitation).filter(
-            Invitation.email == email,
+            func.lower(Invitation.email) == email.lower(),
             Invitation.organization_id == organization_id,
             Invitation.status == InvitationStatus.PENDING
         ).first()
@@ -59,7 +60,7 @@ class InvitationService:
     def get_pending_by_email(db: Session, email: str) -> list[Invitation]:
         """Busca convites pendentes por email"""
         return db.query(Invitation).filter(
-            Invitation.email == email,
+            func.lower(Invitation.email) == email.lower(),
             Invitation.status == InvitationStatus.PENDING
         ).all()
     

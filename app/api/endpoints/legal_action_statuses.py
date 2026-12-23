@@ -13,7 +13,8 @@ from app.schemas.legal_action_status import (
 )
 from app.services.legal_action_status_service import LegalActionStatusService
 from app.models.user import User
-from app.api.deps import exigir_permissao
+from app.api.deps import exigir_permissao, get_user_organization
+from app.services.catalogo_escritorio import ItemPadrao
 
 router = APIRouter()
 
@@ -27,15 +28,16 @@ def create_legal_action_status(
     data_in: LegalActionStatusCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(exigir_permissao("processos", "criar")),
+    organization_id: int = Depends(get_user_organization),
 ):
-    existing = LegalActionStatusService.get_by_code(db, data_in.code.strip().lower())
+    existing = LegalActionStatusService.get_by_code(db, data_in.code.strip().lower(), organization_id)
     if existing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Já existe um status com este código",
         )
     try:
-        obj = LegalActionStatusService.create(db, data_in)
+        obj = LegalActionStatusService.create(db, data_in, organization_id)
         if obj is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -67,9 +69,10 @@ def list_legal_action_statuses(
     sort_dir: Optional[str] = Query("desc", description="Direção: asc ou desc"),
     db: Session = Depends(get_db),
     current_user: User = Depends(exigir_permissao("processos", "visualizar")),
+    organization_id: int = Depends(get_user_organization),
 ):
     items, total = LegalActionStatusService.get_all(
-        db, skip=skip, limit=limit, search=search, sort_by=sort_by, sort_dir=sort_dir
+        db, organization_id, skip=skip, limit=limit, search=search, sort_by=sort_by, sort_dir=sort_dir
     )
     return LegalActionStatusListResponse(total=total, legal_action_statuses=items)
 
@@ -82,8 +85,9 @@ def get_legal_action_status(
     status_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(exigir_permissao("processos", "visualizar")),
+    organization_id: int = Depends(get_user_organization),
 ):
-    obj = LegalActionStatusService.get_by_id(db, status_id)
+    obj = LegalActionStatusService.get_by_id(db, status_id, organization_id)
     if not obj:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -101,8 +105,12 @@ def update_legal_action_status(
     data_in: LegalActionStatusUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(exigir_permissao("processos", "editar")),
+    organization_id: int = Depends(get_user_organization),
 ):
-    obj = LegalActionStatusService.update(db, status_id, data_in)
+    try:
+        obj = LegalActionStatusService.update(db, status_id, organization_id, data_in)
+    except ItemPadrao as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     if not obj:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -119,15 +127,18 @@ def delete_legal_action_status(
     status_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(exigir_permissao("processos", "excluir")),
+    organization_id: int = Depends(get_user_organization),
 ):
-    obj = LegalActionStatusService.get_by_id(db, status_id)
+    obj = LegalActionStatusService.get_by_id(db, status_id, organization_id)
     if not obj:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Status jurídico de ação não encontrado",
         )
     try:
-        LegalActionStatusService.delete(db, status_id)
+        LegalActionStatusService.delete(db, status_id, organization_id)
+    except ItemPadrao as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except IntegrityError:
         db.rollback()
         raise HTTPException(

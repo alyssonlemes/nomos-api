@@ -70,7 +70,7 @@ def autocomplete_processo(
         msg = str(exc)
         if "Rate limit" in msg or "429" in msg:
             raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=msg) from exc
-        if "Autenticação" in msg or "401" in msg or "403" in msg:
+        if "recusou" in msg or "401" in msg or "403" in msg:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=msg) from exc
         if "timeout" in msg.lower() or "timed out" in msg.lower():
             raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=msg) from exc

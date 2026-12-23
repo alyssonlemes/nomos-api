@@ -24,6 +24,7 @@ class LegalActionStatusResponse(LegalActionStatusBase):
     """Schema de resposta para status jurídico de ação."""
 
     id: int
+    padrao: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -29,6 +29,12 @@ def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
     
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Esta conta está desativada. Fale com o administrador do escritório.",
+        )
+
     access_token = AuthService.create_token(user)
     
     # Calcular tempo de expiração

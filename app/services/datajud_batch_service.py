@@ -1,4 +1,5 @@
 import json
+import logging
 import time
 import urllib.error
 import urllib.request
@@ -7,10 +8,12 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.services import datajud_chave
 from app.services.datajud_datas import ler_data
 from app.models.jurimetria_dataset import JurimetriaDataset
 from app.schemas.jurimetria_batch import BatchFiltroRequest, BatchResponse, ProcessoBatchResult
+
+logger = logging.getLogger(__name__)
 
 class DataJudBatchService:
     """
@@ -24,7 +27,7 @@ class DataJudBatchService:
 
     @staticmethod
     def run_batch(db: Session, filtros: BatchFiltroRequest) -> BatchResponse:
-        api_key = settings.DATAJUD_API_KEY
+        api_key = datajud_chave.atual()
         if not api_key:
             raise ValueError("DATAJUD_API_KEY não configurada no ambiente")
 
@@ -113,32 +116,48 @@ class DataJudBatchService:
         }
 
     @staticmethod
-    def _post_json(url: str, api_key: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _post_json(
+        url: str,
+        api_key: str,
+        payload: Dict[str, Any],
+        timeout: int = REQUEST_TIMEOUT_SECONDS,
+    ) -> Dict[str, Any]:
         data = json.dumps(payload).encode("utf-8")
-        headers = {
-            "Authorization": f"ApiKey {api_key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
-
         last_error: Optional[Exception] = None
-        for attempt in range(1, DataJudBatchService.MAX_RETRIES + 1):
+        renovou = False
+        attempt = 0
+        while attempt < DataJudBatchService.MAX_RETRIES:
+            attempt += 1
+            headers = {
+                "Authorization": f"ApiKey {api_key}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }
             request = urllib.request.Request(url, data=data, headers=headers, method="POST")
             try:
                 with urllib.request.urlopen(
                     request,
-                    timeout=DataJudBatchService.REQUEST_TIMEOUT_SECONDS,
+                    timeout=timeout,
                 ) as response:
                     body = response.read().decode("utf-8")
                     return json.loads(body)
             except urllib.error.HTTPError as exc:
-                error_body = exc.read().decode("utf-8") if exc.fp else ""
+                error_body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+                if exc.code == 401 and not renovou:
+                    # O CNJ troca a chave pública sem aviso: tenta uma vez com a que está publicada.
+                    renovou = True
+                    nova = datajud_chave.renovar(api_key)
+                    if nova:
+                        api_key = nova
+                        attempt -= 1
+                        continue
                 retryable = exc.code in {429, 502, 503, 504}
                 if retryable and attempt < DataJudBatchService.MAX_RETRIES:
                     time.sleep(attempt * 1.5)
                     last_error = exc
                     continue
-                raise RuntimeError(f"Erro DataJud: HTTP {exc.code} - {error_body}") from exc
+                logger.warning("DataJud respondeu %s: %s", exc.code, error_body[:500])
+                raise RuntimeError(f"Erro DataJud: HTTP {exc.code}") from exc
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 last_error = exc
                 if attempt < DataJudBatchService.MAX_RETRIES:

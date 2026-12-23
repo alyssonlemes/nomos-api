@@ -26,7 +26,7 @@ class UserService:
     @staticmethod
     def get_by_email(db: Session, email: str) -> Optional[User]:
         """Busca usuário por email"""
-        return db.query(User).filter(User.email == email).first()
+        return db.query(User).filter(func.lower(User.email) == (email or "").strip().lower()).first()
     
     @staticmethod
     def get_all(
@@ -106,7 +106,6 @@ class UserService:
             email=user_in.email,
             full_name=user_in.full_name,
             hashed_password=hashed_password,
-            organization_id=user_in.organization_id,
             is_active=True,
             is_superuser=False
         )
@@ -138,7 +137,11 @@ class UserService:
             return None
         
         update_data = user_in.model_dump(exclude_unset=True)
-        
+        # Campos obrigatórios enviados vazios ficam como estão.
+        for campo in ("email", "password", "is_active"):
+            if update_data.get(campo, "") is None:
+                update_data.pop(campo)
+
         if "password" in update_data:
             update_data["hashed_password"] = get_password_hash(update_data.pop("password"))
         

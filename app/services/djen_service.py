@@ -32,6 +32,7 @@ from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.datas import hoje_no_brasil
 from app.domain.prazo_processual import (
     STATUS_ABERTO,
     STATUS_CONFERIR,
@@ -255,7 +256,7 @@ class DjenService:
     ) -> int:
         """Intimações do processo pelo número. A primeira busca traz o último mês sem aviso individual."""
         client = client or DjenClient()
-        hoje = hoje or datetime.now(timezone.utc).date()
+        hoje = hoje or hoje_no_brasil()
         numero = apenas_digitos(acao.number or "")
         if len(numero) != 20:
             return 0
@@ -292,7 +293,7 @@ class DjenService:
         hoje: Optional[date] = None,
     ) -> int:
         client = client or DjenClient()
-        hoje = hoje or datetime.now(timezone.utc).date()
+        hoje = hoje or hoje_no_brasil()
         primeira = oab.buscado_ate is None
         inicio = _inicio_da_busca(oab.buscado_ate, hoje)
 
@@ -382,7 +383,7 @@ class DjenService:
         hoje: Optional[date] = None,
     ) -> None:
         """Liga a intimação ao processo: andamento, prazo e aviso, sem repetir o que a Juri+ já trouxe."""
-        hoje = hoje or datetime.now(timezone.utc).date()
+        hoje = hoje or hoje_no_brasil()
         intimacao.legal_action_id = acao.id
         db.add(intimacao)
 
@@ -653,7 +654,7 @@ def _resumo_do_processo(db: Session, acao: LegalAction, novas: list[Intimacao]) 
         intimacao for intimacao in novas
         if intimacao.prazo_status == STATUS_ABERTO
         and intimacao.data_vencimento is not None
-        and intimacao.data_vencimento >= datetime.now(timezone.utc).date()
+        and intimacao.data_vencimento >= hoje_no_brasil()
     ]
     mensagem = f"{len(novas)} comunicações dos últimos {DIAS_PRIMEIRA_BUSCA} dias."
     if com_prazo:

@@ -1,6 +1,7 @@
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from sqlalchemy.exc import DataError
 
 from app.database import get_db
@@ -50,7 +51,7 @@ def invite_user(
         )
     
     existing_invitations = db.query(Invitation).filter(
-        Invitation.email == invite_in.email,
+        func.lower(Invitation.email) == invite_in.email,
         Invitation.organization_id == current_user.organization_id,
         Invitation.status == InvitationStatus.PENDING
     ).all()
@@ -217,7 +218,7 @@ def accept_invitation(
             detail="Convite não encontrado"
         )
     
-    if invitation.email != current_user.email:
+    if invitation.email.lower() != current_user.email.lower():
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Este convite não é para você"
@@ -289,7 +290,7 @@ def reject_invitation(
             detail="Convite não encontrado"
         )
     
-    if invitation.email != current_user.email:
+    if invitation.email.lower() != current_user.email.lower():
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Este convite não é para você"

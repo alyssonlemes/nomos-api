@@ -1,6 +1,9 @@
-from pydantic import BaseModel, EmailStr, Field, ConfigDict, model_validator
-from typing import Optional
+from pydantic import AfterValidator, BaseModel, EmailStr, Field, ConfigDict, model_validator
+from typing import Annotated, Optional
 from datetime import datetime
+
+# E-mail digitado: guardado e comparado sempre em minúsculas.
+EmailDigitado = Annotated[EmailStr, AfterValidator(str.lower)]
 
 class UserBase(BaseModel):
     """Schema base para User"""
@@ -8,9 +11,9 @@ class UserBase(BaseModel):
     full_name: Optional[str] = None
 
 class UserCreate(UserBase):
-    """Schema para criação de usuário (sem organização obrigatória)"""
+    """Cadastro aberto. A conta nasce sem escritório: a entrada em um é por convite."""
+    email: EmailDigitado
     password: str = Field(..., min_length=6, description="Senha com no mínimo 6 caracteres")
-    organization_id: Optional[int] = None
 
 class UserRegisterWithOrg(UserBase):
     """Schema para registro de usuário com criação de organização"""
@@ -20,7 +23,7 @@ class UserRegisterWithOrg(UserBase):
 
 class UserUpdate(BaseModel):
     """Schema para atualização de usuário"""
-    email: Optional[EmailStr] = None
+    email: Optional[EmailDigitado] = None
     full_name: Optional[str] = None
     password: Optional[str] = Field(None, min_length=6)
     is_active: Optional[bool] = None
@@ -46,7 +49,7 @@ class UserRoleUpdate(BaseModel):
 
 class UserLogin(BaseModel):
     """Schema para login"""
-    email: EmailStr = Field(..., description="Email do usuário")
+    email: EmailDigitado = Field(..., description="Email do usuário")
     password: str = Field(..., description="Senha do usuário")
 
 class UserResponse(UserBase):

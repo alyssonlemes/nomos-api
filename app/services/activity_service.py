@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Optional, Tuple, List
 import re
+import unicodedata
 
 from sqlalchemy.orm import Session
 
@@ -299,7 +300,8 @@ class ActivityService:
 class ActivityColumnService:
     @staticmethod
     def _generate_status_key(name: str) -> str:
-        key = re.sub(r"[^a-z0-9_]+", "_", name.strip().lower())
+        sem_acento = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+        key = re.sub(r"[^a-z0-9_]+", "_", sem_acento.strip().lower())
         key = re.sub(r"_+", "_", key).strip("_")
         return key or "custom"
 
@@ -396,7 +398,12 @@ class ActivityColumnService:
             return None
 
         column.name = column_in.name
-        if column_in.status:
+        if column_in.status and column_in.status != column.status:
+            # As atividades acompanham a coluna; com a chave antiga sumiriam do quadro.
+            db.query(Activity).filter(
+                Activity.organization_id == column.organization_id,
+                Activity.status == column.status,
+            ).update({Activity.status: column_in.status}, synchronize_session=False)
             column.status = column_in.status
         column.order_index = column_in.order_index
         if column_in.color:
@@ -407,6 +414,17 @@ class ActivityColumnService:
         db.commit()
         db.refresh(column)
         return column
+
+    @staticmethod
+    def contar_atividades(db: Session, column: ActivityColumn) -> int:
+        return (
+            db.query(Activity)
+            .filter(
+                Activity.organization_id == column.organization_id,
+                Activity.status == column.status,
+            )
+            .count()
+        )
 
     @staticmethod
     def delete(db: Session, column_id: int) -> Optional[ActivityColumn]:

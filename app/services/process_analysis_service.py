@@ -2,15 +2,14 @@
 
 import json
 import time
-import urllib.error
-import urllib.request
 from datetime import date
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.services import datajud_chave
+from app.services.datajud_batch_service import DataJudBatchService
 from app.services.datajud_datas import ler_data
 from app.models.jurimetria_dataset import JurimetriaDataset
 from app.schemas.process_analysis import (
@@ -65,7 +64,7 @@ class ProcessAnalysisService:
         4. Persiste dados enriquecidos no banco
         5. Calcula estatísticas agregadas
         """
-        api_key = settings.DATAJUD_API_KEY
+        api_key = datajud_chave.atual()
         if not api_key:
             raise ValueError("DATAJUD_API_KEY não configurada no ambiente")
 
@@ -669,32 +668,7 @@ class ProcessAnalysisService:
         url: str, api_key: str, payload: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Executa POST na API DataJud (Seção 1.2 do MD)."""
-        data = json.dumps(payload).encode("utf-8")
-        headers = {
-            "Authorization": f"ApiKey {api_key}",
-            "Content-Type": "application/json",
-        }
-        request = urllib.request.Request(
-            url, data=data, headers=headers, method="POST"
-        )
-
-        try:
-            with urllib.request.urlopen(
-                request, timeout=ProcessAnalysisService.REQUEST_TIMEOUT_SECONDS
-            ) as response:
-                body = response.read().decode("utf-8")
-                return json.loads(body)
-        except urllib.error.HTTPError as exc:
-            error_body = exc.read().decode("utf-8") if exc.fp else ""
-            raise RuntimeError(
-                f"Erro DataJud: HTTP {exc.code} - {error_body}"
-            ) from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(
-                f"Erro de conexão com DataJud: {exc.reason}"
-            ) from exc
-        except json.JSONDecodeError as exc:
-            raise RuntimeError("Resposta inválida do DataJud") from exc
+        return DataJudBatchService._post_json(url=url, api_key=api_key, payload=payload)
 
     @staticmethod
     def _extract_total(response_data: Dict[str, Any]) -> int:

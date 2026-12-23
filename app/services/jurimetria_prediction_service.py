@@ -4,7 +4,7 @@ from datetime import date
 from typing import Any, Dict, Optional, Tuple
 
 
-from app.core.config import settings
+from app.services import datajud_chave
 from app.services.datajud_datas import ler_data
 from app.schemas.jurimetria_prediction import JurimetriaPredictionResponse
 
@@ -25,7 +25,7 @@ class JurimetriaPredictionService:
         from app.ml.features import build_inference_matrix
         from app.ml.model_registry import load_active_model
         
-        api_key = settings.DATAJUD_API_KEY
+        api_key = datajud_chave.atual()
         if not api_key:
             raise RuntimeError("DATAJUD_API_KEY não configurada no ambiente")
 

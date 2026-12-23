@@ -27,6 +27,7 @@ from typing import Any, Optional
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.datas import hoje_no_brasil
 from app.domain.prazo_processual import (
     STATUS_ABERTO,
     STATUS_CONFERIR,
@@ -211,7 +212,7 @@ def em_segredo(payload: dict[str, Any]) -> bool:
 
 def _aviso_de_segredo(payload: dict[str, Any]) -> dict[str, Any]:
     momento = str(payload.get("ts") or payload.get("em") or "")
-    dia = _data(momento) or datetime.now(timezone.utc).date()
+    dia = _data(momento) or hoje_no_brasil()
     return {
         "id": f"segredo|{momento or _chave(payload)}",
         "data": dia.isoformat(),

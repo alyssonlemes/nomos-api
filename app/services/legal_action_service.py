@@ -1,10 +1,13 @@
 import logging
+import re
 from typing import Optional, List, Tuple, Any
 from datetime import date, datetime
 from sqlalchemy.orm import Session, joinedload, selectinload
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
+from app.domain.prazo_processual import apenas_digitos
 from app.models.client import Client
+from app.services.catalogo_escritorio import visivel
 from app.models.legal_action import LegalAction
 from app.models.legal_action_type import LegalActionType
 from app.models.legal_action_status import LegalActionStatus
@@ -21,6 +24,18 @@ logger = logging.getLogger(__name__)
 
 # Andamentos que chegam sozinhos: avisos da Juri+ e intimações do DJEN.
 PREFIXOS_ACOMPANHAMENTO = ("juri-", "djen-")
+
+
+# Busca digitada só com o número (inteiro ou parte), com ou sem pontuação.
+_SO_NUMERO = re.compile(r"[\d.\-\s]*\d[\d.\-\s]*")
+
+
+def _numero_sem_pontuacao():
+    """Número do processo só com os dígitos, no banco."""
+    numero = LegalAction.number
+    for sinal in (".", "-", " "):
+        numero = func.replace(numero, sinal, "")
+    return numero
 
 
 def _do_acompanhamento(codigo: Any) -> bool:
@@ -111,11 +126,13 @@ class LegalActionService:
     
     @staticmethod
     def get_by_number(db: Session, number: str, organization_id: int) -> Optional[LegalAction]:
-        """Busca ação jurídica por número do processo"""
-        return db.query(LegalAction).filter(
-            LegalAction.number == number,
-            LegalAction.organization_id == organization_id
-        ).first()
+        """Busca ação jurídica por número do processo, com ou sem pontuação"""
+        do_escritorio = db.query(LegalAction).filter(LegalAction.organization_id == organization_id)
+        igual = do_escritorio.filter(LegalAction.number == number).first()
+        digitos = apenas_digitos(number)
+        if igual or len(digitos) != 20:
+            return igual
+        return do_escritorio.filter(_numero_sem_pontuacao() == digitos).first()
     
     @staticmethod
     def get_all(
@@ -157,7 +174,8 @@ class LegalActionService:
             query = query.filter(LegalAction.legal_status_id == legal_status_id)
         elif legal_status_code:
             status_ids = db.query(LegalActionStatus.id).filter(
-                LegalActionStatus.code.ilike(legal_status_code.strip())
+                LegalActionStatus.code.ilike(legal_status_code.strip()),
+                visivel(LegalActionStatus, organization_id),
             )
             query = query.filter(LegalAction.legal_status_id.in_(status_ids))
         
@@ -165,13 +183,11 @@ class LegalActionService:
             query = query.filter(LegalAction.client_id == client_id)
         
         if search:
-            search_term = f"%{search}%"
-            query = query.filter(
-                or_(
-                    LegalAction.number.ilike(search_term),
-                    LegalAction.title.ilike(search_term)
-                )
-            )
+            search_term = f"%{search.strip()}%"
+            criterios = [LegalAction.number.ilike(search_term), LegalAction.title.ilike(search_term)]
+            if _SO_NUMERO.fullmatch(search.strip()):
+                criterios.append(_numero_sem_pontuacao().like(f"%{apenas_digitos(search)}%"))
+            query = query.filter(or_(*criterios))
         
         total = query.count()
 
@@ -221,24 +237,24 @@ class LegalActionService:
                 raise ValueError("Cliente não encontrado ou não pertence a esta organização")
 
         # Garantir que o tipo existe
-        action_type = db.query(LegalActionType).filter(LegalActionType.id == action_in.action_type_id).first()
+        action_type = db.query(LegalActionType).filter(LegalActionType.id == action_in.action_type_id, visivel(LegalActionType, organization_id)).first()
         if not action_type:
             return None  # caller should raise 400
 
         # Status: se não vier, usar pre_trial por padrão
         status_id = action_in.legal_status_id
         if status_id is None and action_in.legal_status:
-            status = db.query(LegalActionStatus).filter(LegalActionStatus.code == action_in.legal_status).first()
+            status = db.query(LegalActionStatus).filter(LegalActionStatus.code == action_in.legal_status, visivel(LegalActionStatus, organization_id)).first()
             if not status:
                 raise ValueError("Status jurídico não encontrado (código inválido)")
             status_id = status.id
         if status_id is None:
-            default_status = db.query(LegalActionStatus).filter(LegalActionStatus.code == "pre_trial").first()
+            default_status = db.query(LegalActionStatus).filter(LegalActionStatus.code == "pre_trial", visivel(LegalActionStatus, organization_id)).first()
             if not default_status:
                 raise ValueError("Status jurídico padrão 'pre_trial' não encontrado")
             status_id = default_status.id
         else:
-            if not db.query(LegalActionStatus).filter(LegalActionStatus.id == status_id).first():
+            if not db.query(LegalActionStatus).filter(LegalActionStatus.id == status_id, visivel(LegalActionStatus, organization_id)).first():
                 raise ValueError("Status jurídico não encontrado")
 
         db_action = LegalAction(
@@ -344,7 +360,7 @@ class LegalActionService:
         # resolve it to an id and set `legal_status_id` for the update.
         if "legal_status" in update_data:
             code = update_data.get("legal_status")
-            status = db.query(LegalActionStatus).filter(LegalActionStatus.code == code).first()
+            status = db.query(LegalActionStatus).filter(LegalActionStatus.code == code, visivel(LegalActionStatus, organization_id)).first()
             if not status:
                 raise ValueError("Status jurídico não encontrado (código inválido)")
             update_data["legal_status_id"] = status.id
@@ -353,13 +369,15 @@ class LegalActionService:
 
         if "action_type_id" in update_data:
             if not db.query(LegalActionType).filter(
-                LegalActionType.id == update_data["action_type_id"]
+                LegalActionType.id == update_data["action_type_id"],
+                visivel(LegalActionType, organization_id),
             ).first():
                 raise ValueError("Tipo de ação jurídica não encontrado")
 
         if "legal_status_id" in update_data:
             if not db.query(LegalActionStatus).filter(
-                LegalActionStatus.id == update_data["legal_status_id"]
+                LegalActionStatus.id == update_data["legal_status_id"],
+                visivel(LegalActionStatus, organization_id),
             ).first():
                 raise ValueError("Status jurídico não encontrado")
 
